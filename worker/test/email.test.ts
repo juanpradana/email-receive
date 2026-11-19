@@ -57,8 +57,15 @@ describe("cloudflare email worker", () => {
     expect(headers["x-envelope-to"]).toBe("inbox@acme.test");
     expect(Buffer.from(init.body as Uint8Array).equals(raw)).toBe(true);
 
+    // Bind the HMAC to the timestamp the header itself declares. Recomputing
+    // Date.now() here made the test fail whenever a second boundary passed
+    // between the worker signing and this assertion.
     const signatureHeader = headers["x-ingest-signature"]!;
-    expect(signatureHeader).toBe(expectedSignature(raw, Math.floor(Date.now() / 1000)));
+    const timestamp = Number(/^t=(\d+),v1=[0-9a-f]{64}$/.exec(signatureHeader)?.[1]);
+    expect(Number.isSafeInteger(timestamp)).toBe(true);
+    expect(signatureHeader).toBe(expectedSignature(raw, timestamp));
+    // The declared timestamp must still be real time, not an arbitrary constant.
+    expect(Math.abs(Date.now() / 1000 - timestamp)).toBeLessThan(60);
   });
 
   it("does not call fetch and rejects mail above MAX_BYTES", async () => {
