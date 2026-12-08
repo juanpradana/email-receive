@@ -131,14 +131,14 @@ export function SentDetail({ outboundId }: { outboundId: string }) {
           </button>
 
           <div className="detail-actions">
-            <button className="button button-secondary button-small" type="button" onClick={copyRecipients} title="Copy all recipients">
+            <button className="button button-secondary button-small" type="button" onClick={copyRecipients} aria-label="Copy all recipients" title="Copy all recipients">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
                 <path d="M15 17l5-5-5-5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
               <span>Copy recipients</span>
             </button>
-            <button className="button button-secondary button-small" type="button" onClick={copyJson} title="Copy full detail as JSON">
+            <button className="button button-secondary button-small" type="button" onClick={copyJson} aria-label="Copy full detail as JSON" title="Copy full detail as JSON">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M8 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
                 <polyline points="16 18 22 12 16 6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -150,6 +150,7 @@ export function SentDetail({ outboundId }: { outboundId: string }) {
                 className="button button-secondary button-small"
                 type="button"
                 onClick={() => setShowHtml(!showHtml)}
+                aria-label={showHtml ? "Hide HTML preview" : "Show HTML preview"}
                 title={showHtml ? "Hide HTML preview" : "Show HTML preview"}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -162,6 +163,7 @@ export function SentDetail({ outboundId }: { outboundId: string }) {
               className="button button-secondary button-small"
               type="button"
               onClick={() => setShowRaw(!showRaw)}
+              aria-label={showRaw ? "Hide raw JSON" : "View raw JSON"}
               title={showRaw ? "Hide raw JSON" : "View raw JSON"}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">

@@ -25,6 +25,42 @@ export function Read({ messageId }: { messageId: string }) {
   const [htmlError, setHtmlError] = useState<string | null>(null);
   const [showRemoteImages, setShowRemoteImages] = useState(false);
   const replyRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+
+  /* Size the HTML body to its content so the reader pane owns the scrolling.
+     A fixed-height iframe swallows touch gestures on phones: swiping over the
+     body scrolled the empty iframe instead of the message. */
+  const syncFrameHeight = useCallback(() => {
+    const frame = frameRef.current;
+    const doc = frame?.contentDocument;
+    if (!frame || !doc) return;
+    const body = doc.body;
+    const height = Math.max(
+      doc.documentElement?.scrollHeight ?? 0,
+      body?.scrollHeight ?? 0,
+      body?.offsetHeight ?? 0
+    );
+    if (height > 0) frame.style.height = `${Math.min(Math.max(height, 240), 8000)}px`;
+  }, []);
+
+  useEffect(() => {
+    if (!htmlUrl) return;
+    let frame: number | undefined;
+    const schedule = () => {
+      syncFrameHeight();
+      frame = window.setTimeout(syncFrameHeight, 350);
+    };
+    window.addEventListener("resize", schedule);
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => syncFrameHeight()) : null;
+    const doc = frameRef.current?.contentDocument;
+    if (observer && doc?.documentElement) observer.observe(doc.documentElement);
+    schedule();
+    return () => {
+      window.removeEventListener("resize", schedule);
+      if (frame) window.clearTimeout(frame);
+      observer?.disconnect();
+    };
+  }, [htmlUrl, showRemoteImages, syncFrameHeight]);
 
   useEffect(() => {
     if (!mailbox) return;
@@ -218,6 +254,7 @@ export function Read({ messageId }: { messageId: string }) {
               type="button"
               onClick={() => toggleReply("reply")}
               aria-expanded={replyMode === "reply"}
+              aria-label="Reply"
               title="Reply"
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -230,6 +267,7 @@ export function Read({ messageId }: { messageId: string }) {
               type="button"
               onClick={() => toggleReply("replyAll")}
               aria-expanded={replyMode === "replyAll"}
+              aria-label="Reply to all recipients"
               title="Reply to all recipients"
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -237,13 +275,13 @@ export function Read({ messageId }: { messageId: string }) {
               </svg>
               <span>Reply all</span>
             </button>
-            <button className="button button-secondary button-small" type="button" onClick={handleDownloadRaw} title="Download the original .eml file">
+            <button className="button button-secondary button-small" type="button" onClick={handleDownloadRaw} aria-label="Download the original .eml file" title="Download the original .eml file">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
               <span>.eml</span>
             </button>
-            <button className="button button-small button-ghost-danger" type="button" onClick={() => setDeleteOpen(true)} title="Delete message">
+            <button className="button button-small button-ghost-danger" type="button" onClick={() => setDeleteOpen(true)} aria-label="Delete message" title="Delete message">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
@@ -343,11 +381,13 @@ export function Read({ messageId }: { messageId: string }) {
         ) : (
           <>
             <iframe
+              ref={frameRef}
               className="html-frame"
               title="HTML message body"
               sandbox="allow-same-origin allow-popups"
               referrerPolicy="no-referrer"
               src={htmlUrl}
+              onLoad={syncFrameHeight}
             />
             {!showRemoteImages && (
               <p className="detail-note">
