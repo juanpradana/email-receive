@@ -1675,6 +1675,17 @@ hr { margin: var(--space-4) 0; border: 0; border-top: 1px solid var(--color-bord
   .sender-picker-domain { flex: 1 1 45%; }
 
   .reply-card { padding: var(--space-3); border-radius: var(--radius-md); }
+  /* Keep Send reachable: a tall form on a phone otherwise hides the action bar
+     below the fold, which reads as "replying does not work". */
+  .reply-card-actions {
+    position: sticky;
+    bottom: calc(var(--space-2) + var(--safe-bottom));
+    z-index: 2;
+    margin-inline: calc(var(--space-3) * -1);
+    padding: var(--space-2) var(--space-3);
+    background: var(--color-bg-elevated);
+    border-top: 1px solid var(--color-border);
+  }
   .reply-card-actions .button { flex: 1 1 auto; }
   .reply-hint { display: none; }
 
