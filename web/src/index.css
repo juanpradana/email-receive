@@ -1635,7 +1635,9 @@ hr { margin: var(--space-4) 0; border: 0; border-top: 1px solid var(--color-bord
 
   .inbox-toolbar { gap: var(--space-2); }
   .search-box { flex: 1 1 100%; }
-  .filter-tabs { flex: 1 1 100%; }
+  /* Wrap instead of scrolling: every filter stays visible and tappable. */
+  .filter-tabs { flex: 1 1 100%; flex-wrap: wrap; overflow-x: visible; }
+  .filter-tab { flex: 1 1 auto; justify-content: center; }
 
   .message-row { grid-template-columns: 30px minmax(0, 1fr); gap: var(--space-2); padding: var(--space-3); }
   .direction-mark { width: 30px; height: 30px; }
