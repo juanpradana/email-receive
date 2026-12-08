@@ -122,6 +122,20 @@ describe("cloudflare email worker", () => {
     expect((init.signal as AbortSignal).aborted).toBe(false);
   });
 
+  it("uses a redirect mode the runtime accepts without extra compatibility flags", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("", { status: 202 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { message } = makeMessage(Buffer.from("Subject: Hi\r\n\r\nHello\r\n"));
+    await forwardEmail(message, env, { sleep: noSleep, now: clock });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    // redirect: "error" throws "Invalid redirect value" in the Email Worker
+    // runtime unless the fetch_redirect_error flag is enabled, which killed
+    // every inbound message until it was changed.
+    expect(init.redirect).toBe("manual");
+  });
+
   it("does not retry a permanent 404 and throws", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("", { status: 404 }));
     vi.stubGlobal("fetch", fetchMock);

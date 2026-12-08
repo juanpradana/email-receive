@@ -85,7 +85,10 @@ async function sendWithRetry(
           "x-ingest-signature": signature,
         },
         body: new Uint8Array(body),
-        redirect: "error",
+        // "manual" instead of "error": redirect:"error" needs the
+        // fetch_redirect_error compatibility flag, and without it fetch()
+        // throws before the request is ever sent.
+        redirect: "manual",
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
 
