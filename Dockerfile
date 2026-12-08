@@ -12,6 +12,16 @@ COPY src ./src
 RUN npm run build \
   && npm prune --omit=dev
 
+# The webmail SPA is served by the API from ./web/dist. Building it here keeps
+# `docker compose up -d --build` self-contained: no build step on the VPS host.
+FROM deps AS web
+WORKDIR /app/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/index.html web/tsconfig.json web/vite.config.ts ./
+COPY web/src ./src
+RUN npm run build
+
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production \
     DATA_DIR=/data \
@@ -24,6 +34,7 @@ RUN groupadd --gid 10001 app \
   && chown -R app:app /data
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY --from=web /app/web/dist ./web/dist
 COPY package.json ./
 RUN chown -R app:app /app
 USER app

@@ -21,6 +21,55 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
   const tenants = () => createTenantsRepo(app.deps.db);
   const keys = () => createApiKeysRepo(app.deps.db);
 
+  /**
+   * One-call health/status for operators: proves which pieces are wired
+   * (mail provider, webmail bundle, registered domains) and shows mail volume
+   * so "email tidak masuk" can be answered without reading logs.
+   */
+  app.get("/v1/admin/status", async () => {
+    const db = app.deps.db;
+    const perTenant = tenants()
+      .list()
+      .map((tenant) => {
+        const counts = db
+          .prepare(
+            `SELECT
+               (SELECT count(*) FROM messages WHERE tenant_id = @id AND deleted_at IS NULL) AS messages,
+               (SELECT count(*) FROM messages WHERE tenant_id = @id AND read_at IS NULL AND deleted_at IS NULL) AS unread,
+               (SELECT max(received_at) FROM messages WHERE tenant_id = @id AND deleted_at IS NULL) AS last_received_at,
+               (SELECT count(*) FROM outbound_messages WHERE tenant_id = @id AND status = 'sent') AS sent,
+               (SELECT count(*) FROM outbound_messages WHERE tenant_id = @id AND status = 'pending') AS pending,
+               (SELECT count(*) FROM outbound_messages WHERE tenant_id = @id AND status IN ('failed','bounced')) AS failed`,
+          )
+          .get({ id: tenant.id }) as Record<string, unknown>;
+        return {
+          id: tenant.id,
+          name: tenant.name,
+          domains: tenants().listDomains(tenant.id),
+          apiKeys: (db
+            .prepare("SELECT count(*) AS n FROM api_keys WHERE tenant_id = ? AND revoked_at IS NULL")
+            .get(tenant.id) as { n: number }).n,
+          messages: counts.messages,
+          unread: counts.unread,
+          lastReceivedAt: counts.last_received_at ?? null,
+          outbound: { sent: counts.sent, pending: counts.pending, failed: counts.failed },
+        };
+      });
+
+    return {
+      ok: true,
+      uptimeSeconds: Math.round(process.uptime()),
+      node: process.version,
+      dataDir: app.deps.config.dataDir,
+      dbPath: app.deps.config.dbPath,
+      publicBaseUrl: app.deps.config.publicBaseUrl,
+      mailProviderConfigured: Boolean(app.deps.mailProvider),
+      webmailServed: Boolean(app.deps.webDist),
+      tenantCount: perTenant.length,
+      tenants: perTenant,
+    };
+  });
+
   app.get("/v1/admin/tenants", async () => {
     const repo = tenants();
     return {

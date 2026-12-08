@@ -5,6 +5,8 @@ import { createApiKeysRepo } from "../db/repo/apiKeys.js";
 import { createOutboundDeliveriesRepo, createOutboundRepo } from "../db/repo/outbound.js";
 import { createTenantSmtpConfigsRepo } from "../db/repo/tenantSmtpConfigs.js";
 import { createTenantsRepo } from "../db/repo/tenants.js";
+import { newMessageIdHeader, parseMessageIds, withReplyPrefix } from "../lib/threading.js";
+import { resolveThreadKey } from "../services/threading.js";
 
 const MAX_RECIPIENTS = 50;
 const MAX_SUBJECT = 998;
@@ -144,9 +146,7 @@ function extractAddress(value: string | null | undefined): string | undefined {
 
 /** "Re: subject" without doubling the prefix, and only when a subject exists. */
 function withRePrefix(subject: string | null | undefined): string {
-  const base = subject?.trim();
-  if (!base) return "Reply";
-  return base.toLowerCase().startsWith("re:") ? base : `Re: ${base}`;
+  return withReplyPrefix(subject);
 }
 
 export const outboundRoutes: FastifyPluginAsync = async (app) => {
@@ -176,6 +176,9 @@ export const outboundRoutes: FastifyPluginAsync = async (app) => {
       html?: string;
       text?: string;
       headers?: Record<string, string>;
+      inReplyTo?: string | null;
+      references?: string | null;
+      threadKey?: string | null;
     },
   ) => {
     const tenantId = request.auth.tenantId;
@@ -199,6 +202,20 @@ export const outboundRoutes: FastifyPluginAsync = async (app) => {
       return reply.code(429).send({ error: "outbound_rate_limited" });
     }
 
+    // We own the Message-ID so the other side's reply can be threaded back to
+    // this conversation via In-Reply-To.
+    const messageIdHeader = newMessageIdHeader(domain);
+    const headers: Record<string, string> = { ...(input.headers ?? {}) };
+    headers["Message-ID"] = messageIdHeader;
+
+    const threadKey =
+      input.threadKey ??
+      resolveThreadKey(app.deps.db, tenantId, {
+        inReplyTo: input.inReplyTo,
+        references: input.references,
+        subject: input.subject,
+      });
+
     const row = outbound().insert({
       tenantId,
       fromAddr: input.fromAddr,
@@ -209,8 +226,16 @@ export const outboundRoutes: FastifyPluginAsync = async (app) => {
       html: input.html,
       text: input.text,
       createdAt: now,
+      inReplyTo: input.inReplyTo ?? null,
+      references: input.references ?? null,
+      threadKey,
+      messageIdHeader,
+      headers,
     });
     const delivery = deliveries().create({ messageId: row.id, nextAttemptAt: now });
+    // Claim before sending so the background dispatcher cannot send the same
+    // message concurrently while this request is still in flight.
+    deliveries().claimForAttempt(delivery.id, now);
 
     const result = await app.deps.mailProvider.send({
       fromAddr: input.fromAddr,
@@ -220,7 +245,7 @@ export const outboundRoutes: FastifyPluginAsync = async (app) => {
       subject: input.subject,
       html: input.html,
       text: input.text,
-      headers: input.headers,
+      headers,
     });
 
     if (result.accepted) {
@@ -230,6 +255,8 @@ export const outboundRoutes: FastifyPluginAsync = async (app) => {
       return reply.code(202).send({
         outboundId: row.id,
         resendMessageId: result.resendMessageId ?? null,
+        messageId: messageIdHeader,
+        threadKey,
         accepted: true,
       });
     }
@@ -267,11 +294,17 @@ export const outboundRoutes: FastifyPluginAsync = async (app) => {
       html: z.string().max(1_000_000).optional(),
       text: z.string().max(1_000_000).optional(),
       headers: z.record(z.string(), z.string()).optional(),
+      /** Copy the original recipients (minus our own addresses) into Cc. */
+      replyAll: z.boolean().optional(),
     })
     .refine(
       (value) => (value.to?.length ?? 0) + (value.cc?.length ?? 0) + (value.bcc?.length ?? 0) <= MAX_RECIPIENTS,
       { message: `no more than ${MAX_RECIPIENTS} recipients in total`, path: ["to"] },
-    );
+    )
+    .refine((value) => Boolean(value.html?.trim() || value.text?.trim()), {
+      message: "html or text is required",
+      path: ["text"],
+    });
 
   app.post("/v1/messages/:id/reply", { preHandler: guard.requireAdmin }, async (request, reply) => {
     const { id } = z.object({ id: z.string() }).parse(request.params);
@@ -284,8 +317,13 @@ export const outboundRoutes: FastifyPluginAsync = async (app) => {
           envelope_from: string;
           envelope_to: string;
           from_addr: string | null;
+          from_name: string | null;
           subject: string | null;
           message_id_header: string | null;
+          references_header: string | null;
+          thread_key: string | null;
+          received_at: string;
+          body_text: string | null;
         }
       | undefined;
     if (!original) return reply.code(404).send({ error: "message_not_found" });
@@ -301,35 +339,58 @@ export const outboundRoutes: FastifyPluginAsync = async (app) => {
     // Default the recipient to the original sender (envelope_from); the
     // caller may override with an explicit `to`.
     const sender = extractAddress(original.envelope_from);
-    const fallbackTo = sender ?? extractAddress(original.from_addr) ?? original.envelope_to;
-    const to = parsed.data.to && parsed.data.to.length > 0 ? parsed.data.to : [fallbackTo];
+    const senderDisplay = extractAddress(original.from_addr);
+    const fallbackTo = sender ?? senderDisplay ?? original.envelope_to;
+    const to = parsed.data.to && parsed.data.to.length > 0 ? parsed.data.to : senderDisplay ? [senderDisplay] : [fallbackTo];
 
     // Default From to the tenant address that received the original message.
     const domain = domainOf(original.envelope_to);
-    const defaultFrom = domain ? `${localOf(original.envelope_to) ?? "me"}@${domain}` : original.envelope_to;
+    const defaultFrom = domain ? `${localOf(original.envelope_to)}@${domain}` : original.envelope_to;
     const fromAddr = parsed.data.fromAddr ?? defaultFrom;
+
+    // Reply-All: everyone the original reached, minus our own mailboxes and
+    // the address already in `To`.
+    let cc = parsed.data.cc ?? [];
+    if (parsed.data.replyAll) {
+      const ownDomains = new Set(createTenantsRepo(app.deps.db).listDomains(tenantId));
+      const already = new Set([fromAddr.toLowerCase(), ...to.map((item) => item.toLowerCase())]);
+      const originalRecipients = app.deps.db
+        .prepare("SELECT address FROM message_recipients WHERE message_id = ? AND kind IN ('to','cc')")
+        .all(id) as Array<{ address: string }>;
+      const extra = originalRecipients
+        .map((row) => row.address.toLowerCase())
+        .filter((address) => {
+          if (already.has(address)) return false;
+          const addressDomain = domainOf(address);
+          return !addressDomain || !ownDomains.has(addressDomain);
+        });
+      cc = Array.from(new Set([...cc.map((item) => item.toLowerCase()), ...extra]));
+    }
 
     // Thread headers: In-Reply-To + References point at the original's
     // Message-Id; Reply-To hands the next hop the original sender's address.
     const headers: Record<string, string> = { ...(parsed.data.headers ?? {}) };
     if (original.message_id_header) {
+      const chain = [...parseMessageIds(original.references_header), original.message_id_header];
       headers["In-Reply-To"] = original.message_id_header;
-      headers["References"] = original.message_id_header;
+      headers["References"] = Array.from(new Set(chain)).slice(-20).join(" ");
     }
-    const replyTarget = parsed.data.to?.[0] ?? fallbackTo;
-    headers["Reply-To"] = replyTarget;
+    headers["Reply-To"] = to[0] ?? fallbackTo;
 
-    const subject = withRePrefix(parsed.data.subject ?? original.subject);
+    const subject = withReplyPrefix(parsed.data.subject ?? original.subject);
 
     return sendOutbound({ auth: { tenantId } }, reply, {
       fromAddr,
       to,
-      cc: parsed.data.cc,
+      cc,
       bcc: parsed.data.bcc,
       subject,
       html: parsed.data.html,
       text: parsed.data.text,
       headers,
+      inReplyTo: original.message_id_header,
+      references: headers["References"] ?? null,
+      threadKey: original.thread_key,
     });
   });
 
@@ -387,6 +448,9 @@ export const outboundRoutes: FastifyPluginAsync = async (app) => {
         status: row.status,
         error: row.error,
         messageId: row.message_id,
+        messageIdHeader: row.message_id_header,
+        inReplyTo: row.in_reply_to,
+        threadKey: row.thread_key,
         deliveredAt: row.delivered_at,
         createdAt: row.created_at,
         delivery: delivery
@@ -399,5 +463,20 @@ export const outboundRoutes: FastifyPluginAsync = async (app) => {
           : null,
       },
     };
+  });
+
+  /** Re-arms a failed/bounced message so the dispatcher retries it. */
+  app.post("/v1/outbound/:id/retry", { preHandler: guard.requireAdmin }, async (request, reply) => {
+    const { id } = z.object({ id: z.string() }).parse(request.params);
+    const tenantId = request.auth!.tenantId;
+    const row = outbound().findById(tenantId, id);
+    if (!row) return reply.code(404).send({ error: "outbound_not_found" });
+    if (!app.deps.mailProvider) return reply.code(503).send({ error: "mail_provider_not_configured" });
+    if (row.status === "sent") return reply.code(409).send({ error: "already_sent" });
+
+    const requeued = outbound().requeue(tenantId, id);
+    if (!requeued) return reply.code(409).send({ error: "not_retryable", status: row.status });
+    deliveries().resetForRetry(id);
+    return reply.code(202).send({ outboundId: id, status: "pending" });
   });
 };

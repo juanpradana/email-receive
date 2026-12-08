@@ -27,6 +27,10 @@ export async function deliverOutboundPending(
   const outbound = createOutboundRepo(db);
   const deliveries = createOutboundDeliveriesRepo(db);
 
+  // Recover deliveries whose owning process died mid-send, otherwise they sit
+  // in `in_flight` forever and the message is never retried.
+  deliveries.requeueStale(new Date(now.getTime() - 5 * 60_000).toISOString(), now.toISOString());
+
   const due = deliveries.findDue(now.toISOString(), limit);
   let delivered = 0;
 
@@ -51,6 +55,7 @@ export async function deliverOutboundPending(
       subject: message.subject,
       html: message.html ?? undefined,
       text: message.text ?? undefined,
+      headers: outbound.headersOf(message) ?? undefined,
     });
 
     if (result.accepted) {

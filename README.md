@@ -383,11 +383,80 @@ cd web
 npm install
 npm run build   # produces web/dist
 ```
-Start the API; the SPA is served at `/`. Open in a browser, enter base URL + API key + default From address, then Compose / Inbox / Read / Reply.
+
+Start the API; the SPA is served at `/`. Buka di browser:
+
+1. **Sekali klik setup** — pada layar Connect, klik **“Buat sekarang”**, isi `ADMIN_BOOTSTRAP_TOKEN` server + domain email. Webmail memanggil `/v1/admin/*` untuk membuat tenant + domain + API key, lalu menyimpannya di `localStorage`. Tidak perlu curl manual.
+2. Alternatif manual: tempel Base URL + API key `ek_...` + *Default Sender Address*.
+3. **Inbox** → daftar pesan masuk + terkirim, filter *Belum dibaca*, badge unread di sidebar, tombol **Tandai semua dibaca**.
+4. **Baca** → badan HTML dirender di iframe `sandbox` (script diblokir, gambar remote ditahan sampai diklik), tab **Teks** untuk `text/plain`, daftar **Percakapan** berisi pesan masuk + balasan kita, lampiran, dan header lengkap.
+5. **Balas / Balas semua** → composer lengkap (Ke/Cc/Subjek/kutipan), `Reply-To`, `In-Reply-To`, dan `References` diisi server.
+
+### Conversation threading
+
+- Setiap pesan punya `thread_key`. Nilainya berasal dari `In-Reply-To`/`References` bila menunjuk pesan yang kita simpan; jika tidak, fallback ke subjek yang dinormalisasi (`Re:`/`Fwd:`/`[3]` dibuang).
+- Pesan keluar memiliki `Message-ID` milik kita sendiri (`<uuid@domain>`) sehingga balasan dari lawan bicara menempel ke percakapan yang benar.
+- Endpoint: `GET /v1/messages/:id` (menyertakan `thread`), `GET /v1/threads/:threadKey`, `POST /v1/threads/:threadKey/read`.
+
+### Unread state
+
+`messages.read_at` menyimpan status baca. `GET /v1/messages` mengembalikan `unread` per pesan + `unreadCount`; `POST /v1/messages/:id/read`, `POST /v1/messages/:id/unread`, dan `POST /v1/messages/read-all` mengubahnya.
+
+### Rendered HTML body
+
+`GET /v1/messages/:id/html?images=0|1` mengembalikan dokumen HTML yang sudah disanitasi:
+- `<script>`, `<iframe>`, `<form>`, `on*` handler, dan URL `javascript:` dibuang.
+- CSP `default-src 'none'; script-src 'none'` tertanam sebagai `<meta>`; frame-nya juga dipasang tanpa `allow-scripts`.
+- Gambar `cid:` disisipkan sebagai `data:` URL (≤256 KB) atau URL bertanda tangan HMAC (lebih besar) sehingga iframe tidak butuh header Authorization.
+- Gambar remote diganti pixel 1×1 kecuali pembaca menekan *Tampilkan gambar remote* — mencegah tracking pixel aktif saat email dibuka.
+
+### Operator status
+
+`GET /v1/admin/status` (admin bootstrap token) menjawab “kenapa email tidak masuk / tidak terkirim” dalam satu panggilan:
+
+```bash
+curl -fsS https://remail.farzani.my.id/v1/admin/status -H "Authorization: Bearer $ADMIN"
+```
+
+Berisi `mailProviderConfigured` (false = `RESEND_API_KEY` kosong), `webmailServed`, `dataDir`/`dbPath`, plus per tenant: `domains`, jumlah API key aktif, `messages`, `unread`, `lastReceivedAt`, dan `outbound {sent,pending,failed}`.
+
+### Deploy ke VPS (tanpa CI)
+
+Build di mesin lokal, kirim artefak, restart container. `public/` tidak dipakai: backend menyajikan `web/dist` langsung.
+
+```bash
+# 1) build lokal
+npm ci && npm test && npm run build
+npm --prefix web ci && npm --prefix web run build
+
+# 2) kirim artefak (ganti user@host dengan VPS-mu)
+rsync -avz --delete dist/          user@host:/opt/remail/dist/
+rsync -avz --delete web/dist/      user@host:/opt/remail/web/dist/
+rsync -avz package.json package-lock.json Dockerfile docker-compose.yml user@host:/opt/remail/
+
+# 3) restart di server
+ssh user@host 'cd /opt/remail && docker compose up -d --build && curl -fsS http://127.0.0.1:3000/readyz'
+
+# 4) verifikasi versi baru tersaji
+curl -fsS https://remail.farzani.my.id/ | grep -o 'assets/index-[^"]*\.js'
+```
+
+Tanpa Docker, cukup `npm ci && npm run build && npm --prefix web ci && npm --prefix web run build && pm2 restart remail` (atau `systemctl restart remail`).
+
+### Smoke test lokal (end-to-end)
+
+`scripts/e2e-probe.mjs` menjalankan seluruh rantai terhadap server lokal: provisioning tenant, ingest MIME multipart (teks + HTML + inline image + tracking pixel + lampiran), list/unread, threading, render HTML tersanitasi, URL bertanda tangan, lalu percobaan balasan.
+
+```bash
+npm run build
+PORT=3100 node dist/server.js &          # .env sudah dimuat
+node scripts/e2e-probe.mjs               # butuh ADMIN_BOOTSTRAP_TOKEN + INGEST_HMAC_SECRET dari .env
+```
 
 ### Architecture notes
 
 - `RESEND_API_KEY` is a server-side env var — **never reaches the frontend**.
-- Inbound HTML is stored for download only; the webmail renders `body_text` (anti-XSS).
-- Outbound replies use `POST /v1/messages/:id/reply`; the API builds `In-Reply-To`, `References`, `Reply-To` from the original message's headers.
+- `SIGNED_URL_SECRET` menandatangani URL lampiran/gambar inline (HMAC atas path + expiry).
+- Outbound replies use `POST /v1/messages/:id/reply`; the API builds `In-Reply-To`, `References`, `Reply-To`, `Message-ID` dan menyimpan `thread_key`.
+- `POST /v1/outbound/:id/retry` memasukkan ulang pesan `failed`/`bounced` ke antrean; dispatcher juga memulihkan delivery `in_flight` yang macet >5 menit.
 - The `MailProvider` interface (`src/services/mail/provider.ts`) lets you swap Resend for Brevo/SMTP2Go/Cloudflare Paid without changing routes.

@@ -23,6 +23,10 @@ export interface MessageRow {
   error: string | null;
   deleted_at: string | null;
   created_at: string;
+  read_at: string | null;
+  in_reply_to: string | null;
+  references_header: string | null;
+  thread_key: string | null;
 }
 
 export interface NewMessage {
@@ -45,6 +49,9 @@ export interface MessageFilter {
   from?: string;
   to?: string;
   subject?: string;
+  /** `true` = only unread, `false` = only read, omitted = both. */
+  unread?: boolean;
+  threadKey?: string;
 }
 
 export interface InsertResult {
@@ -66,9 +73,25 @@ export interface MessagesRepo {
   markStored(
     tenantId: string,
     id: string,
-    data: { subject: string | null; fromAddr: string | null; fromName: string | null; bodyText: string | null; snippet: string | null; htmlPath: string | null; messageIdHeader: string | null },
+    data: {
+      subject: string | null;
+      fromAddr: string | null;
+      fromName: string | null;
+      bodyText: string | null;
+      snippet: string | null;
+      htmlPath: string | null;
+      messageIdHeader: string | null;
+      inReplyTo?: string | null;
+      references?: string | null;
+      threadKey?: string | null;
+    },
   ): void;
   markFailed(tenantId: string, id: string, error: string): void;
+  /** Stamps (or clears) the read marker; returns true when a row changed. */
+  setRead(tenantId: string, id: string, read: boolean): boolean;
+  /** Marks every unread inbound message of a thread as read. */
+  markThreadRead(tenantId: string, threadKey: string): number;
+  countUnread(tenantId: string): number;
   softDelete(tenantId: string, id: string): boolean;
   deleteHard(id: string): void;
   listPending(limit: number): MessageRow[];
@@ -130,6 +153,15 @@ export function createMessagesRepo(db: Database.Database): MessagesRepo {
         clauses.push("instr(lower(coalesce(subject, '')), lower(?)) > 0");
         params.push(filter.subject);
       }
+      if (filter.unread === true) {
+        clauses.push("read_at IS NULL");
+      } else if (filter.unread === false) {
+        clauses.push("read_at IS NOT NULL");
+      }
+      if (filter.threadKey) {
+        clauses.push("thread_key = ?");
+        params.push(filter.threadKey);
+      }
       if (filter.cursor) {
         clauses.push("(received_at < ? OR (received_at = ? AND id < ?))");
         params.push(filter.cursor.receivedAt, filter.cursor.receivedAt, filter.cursor.id);
@@ -146,9 +178,23 @@ export function createMessagesRepo(db: Database.Database): MessagesRepo {
     markStored(tenantId, id, data) {
       db.prepare(
         `UPDATE messages SET status = 'stored', subject = ?, from_addr = ?, from_name = ?, body_text = ?,
-           snippet = ?, html_path = ?, message_id_header = ?, error = NULL
+           snippet = ?, html_path = ?, message_id_header = ?, in_reply_to = ?, references_header = ?,
+           thread_key = coalesce(?, thread_key), error = NULL
          WHERE tenant_id = ? AND id = ?`,
-      ).run(data.subject, data.fromAddr, data.fromName, data.bodyText, data.snippet, data.htmlPath, data.messageIdHeader, tenantId, id);
+      ).run(
+        data.subject,
+        data.fromAddr,
+        data.fromName,
+        data.bodyText,
+        data.snippet,
+        data.htmlPath,
+        data.messageIdHeader,
+        data.inReplyTo ?? null,
+        data.references ?? null,
+        data.threadKey ?? null,
+        tenantId,
+        id,
+      );
     },
 
     markFailed(tenantId, id, error) {
@@ -157,6 +203,33 @@ export function createMessagesRepo(db: Database.Database): MessagesRepo {
         tenantId,
         id,
       );
+    },
+
+    setRead(tenantId, id, read) {
+      const result = db
+        .prepare(
+          `UPDATE messages SET read_at = ?
+           WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL
+             AND (read_at IS NULL) = ?`,
+        )
+        .run(read ? new Date().toISOString() : null, tenantId, id, read ? 1 : 0);
+      return result.changes > 0;
+    },
+
+    markThreadRead(tenantId, threadKey) {
+      const result = db
+        .prepare(
+          "UPDATE messages SET read_at = ? WHERE tenant_id = ? AND thread_key = ? AND read_at IS NULL AND deleted_at IS NULL",
+        )
+        .run(new Date().toISOString(), tenantId, threadKey);
+      return result.changes;
+    },
+
+    countUnread(tenantId) {
+      const row = db
+        .prepare("SELECT count(*) AS n FROM messages WHERE tenant_id = ? AND read_at IS NULL AND deleted_at IS NULL AND status = 'stored'")
+        .get(tenantId) as { n: number };
+      return row.n;
     },
 
     softDelete(tenantId, id) {

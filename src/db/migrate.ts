@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { subjectThreadKey } from "../lib/threading.js";
 
 export interface Migration {
   version: number;
@@ -56,7 +57,11 @@ CREATE TABLE messages (
   status TEXT NOT NULL CHECK (status IN ('pending', 'stored', 'failed')),
   error TEXT,
   deleted_at TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  read_at TEXT,
+  in_reply_to TEXT,
+  references_header TEXT,
+  thread_key TEXT
 );
 CREATE INDEX messages_tenant_received ON messages(tenant_id, received_at DESC, id DESC);
 CREATE INDEX messages_tenant_sha ON messages(tenant_id, sha256, received_at);
@@ -133,7 +138,12 @@ CREATE TABLE IF NOT EXISTS outbound_messages (
   error TEXT,
   delivered_at TEXT,
   created_at TEXT NOT NULL,
-  deleted_at TEXT
+  deleted_at TEXT,
+  in_reply_to TEXT,
+  references_header TEXT,
+  thread_key TEXT,
+  message_id_header TEXT,
+  headers_json TEXT
 );
 CREATE INDEX IF NOT EXISTS outbound_messages_tenant ON outbound_messages(tenant_id, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS outbound_messages_status ON outbound_messages(status);
@@ -197,4 +207,55 @@ export function migrate(db: Database.Database): void {
   // cannot add tables with new foreign keys to existing parents without a
   // rebuild, and every consumer of this schema runs migrate() at boot.
   db.exec(OUTBOUND_SQL);
+
+  applyConversationSchema(db);
+}
+
+/**
+ * Adds a column only when it is missing, so `migrate()` stays idempotent on
+ * databases created before the column existed.
+ */
+function ensureColumn(db: Database.Database, table: string, column: string, definition: string): void {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (columns.some((entry) => entry.name === column)) return;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+
+/**
+ * Conversation + read-state columns. Additive on purpose: the webmail can
+ * render threads and unread badges against an already-populated mailbox.
+ */
+function applyConversationSchema(db: Database.Database): void {
+  ensureColumn(db, "messages", "read_at", "TEXT");
+  ensureColumn(db, "messages", "in_reply_to", "TEXT");
+  ensureColumn(db, "messages", "references_header", "TEXT");
+  ensureColumn(db, "messages", "thread_key", "TEXT");
+  ensureColumn(db, "outbound_messages", "in_reply_to", "TEXT");
+  ensureColumn(db, "outbound_messages", "references_header", "TEXT");
+  ensureColumn(db, "outbound_messages", "thread_key", "TEXT");
+  ensureColumn(db, "outbound_messages", "message_id_header", "TEXT");
+  ensureColumn(db, "outbound_messages", "headers_json", "TEXT");
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS messages_tenant_thread ON messages(tenant_id, thread_key, received_at);
+    CREATE INDEX IF NOT EXISTS messages_tenant_message_id ON messages(tenant_id, message_id_header);
+    CREATE INDEX IF NOT EXISTS outbound_messages_tenant_thread ON outbound_messages(tenant_id, thread_key, created_at);
+    CREATE INDEX IF NOT EXISTS outbound_messages_tenant_message_id ON outbound_messages(tenant_id, message_id_header);
+  `);
+
+  // Backfill a subject-derived thread key for mail that arrived before the
+  // column existed, so old conversations group too. Runs through the same
+  // normalizer as live traffic, otherwise "Re: x" would not match "x".
+  const unkeyed = db
+    .prepare("SELECT id, subject FROM messages WHERE thread_key IS NULL AND subject IS NOT NULL AND trim(subject) <> ''")
+    .all() as Array<{ id: string; subject: string }>;
+  if (unkeyed.length > 0) {
+    const update = db.prepare("UPDATE messages SET thread_key = ? WHERE id = ?");
+    db.transaction(() => {
+      for (const row of unkeyed) {
+        const key = subjectThreadKey(row.subject);
+        if (key) update.run(key, row.id);
+      }
+    })();
+  }
 }

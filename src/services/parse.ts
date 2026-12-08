@@ -26,6 +26,10 @@ export interface ParsedEmail {
   to: ParsedAddress[];
   cc: ParsedAddress[];
   messageId: string | null;
+  /** Raw `In-Reply-To` header, used to rebuild conversations. */
+  inReplyTo: string | null;
+  /** Raw `References` header (space-separated `Message-ID` list). */
+  references: string | null;
   text: string | null;
   html: string | null;
   attachments: ParsedAttachment[];
@@ -95,6 +99,9 @@ export async function parseEmail(bytes: Buffer, options: ParseEmailOptions = {})
     };
   });
 
+  const header = (key: string): string | null =>
+    email.headers?.find((item) => item.key === key)?.value ?? null;
+
   return {
     subject: email.subject ?? null,
     fromAddr: from?.address ?? null,
@@ -102,6 +109,8 @@ export async function parseEmail(bytes: Buffer, options: ParseEmailOptions = {})
     to: addresses(email.to),
     cc: addresses(email.cc),
     messageId: email.messageId ?? null,
+    inReplyTo: header("in-reply-to"),
+    references: header("references"),
     text: email.text ?? null,
     html: email.html ?? null,
     attachments,

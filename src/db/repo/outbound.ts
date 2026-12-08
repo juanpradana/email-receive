@@ -20,6 +20,13 @@ export interface OutboundRow {
   delivered_at: string | null;
   created_at: string;
   deleted_at: string | null;
+  in_reply_to: string | null;
+  references_header: string | null;
+  thread_key: string | null;
+  /** RFC 5322 `Message-ID` we own and send, so replies can be threaded. */
+  message_id_header: string | null;
+  /** JSON of custom headers (In-Reply-To, References, Reply-To, …). */
+  headers_json: string | null;
 }
 
 export interface NewOutbound {
@@ -32,11 +39,17 @@ export interface NewOutbound {
   html?: string;
   text?: string;
   createdAt?: string;
+  inReplyTo?: string | null;
+  references?: string | null;
+  threadKey?: string | null;
+  messageIdHeader?: string | null;
+  headers?: Record<string, string> | null;
 }
 
 export interface OutboundFilter {
   limit?: number;
   status?: OutboundStatus;
+  threadKey?: string;
 }
 
 export interface OutboundDeliveriesRepo {
@@ -72,6 +85,13 @@ export interface OutboundDeliveriesRepo {
   markBounced(id: string, error: string, nowIso?: string): void;
   markAttempt(id: string, attempts: number, error: string, nextAttemptAtIso: string, nowIso?: string): void;
   markDead(id: string, attempts: number, error: string, nowIso?: string): void;
+  /**
+   * Returns deliveries stuck in `in_flight` (a process died mid-send) to
+   * `pending`. Returns how many rows were recovered.
+   */
+  requeueStale(cutoffIso: string, nowIso?: string): number;
+  /** Re-arms the latest delivery of a message for an immediate retry. */
+  resetForRetry(messageId: string, nowIso?: string): boolean;
 }
 
 export function createOutboundRepo(db: Database.Database) {
@@ -82,6 +102,10 @@ export function createOutboundRepo(db: Database.Database) {
     if (filter.status) {
       clauses.push("status = ?");
       params.push(filter.status);
+    }
+    if (filter.threadKey) {
+      clauses.push("thread_key = ?");
+      params.push(filter.threadKey);
     }
     params.push(limit);
     return db
@@ -98,8 +122,9 @@ export function createOutboundRepo(db: Database.Database) {
       const createdAt = input.createdAt ?? new Date().toISOString();
       db.prepare(
         `INSERT INTO outbound_messages
-           (id, tenant_id, from_addr, to_json, cc_json, bcc_json, subject, html, text, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+           (id, tenant_id, from_addr, to_json, cc_json, bcc_json, subject, html, text, status, created_at,
+            in_reply_to, references_header, thread_key, message_id_header, headers_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`,
       ).run(
         id,
         input.tenantId,
@@ -111,8 +136,34 @@ export function createOutboundRepo(db: Database.Database) {
         input.html ?? null,
         input.text ?? null,
         createdAt,
+        input.inReplyTo ?? null,
+        input.references ?? null,
+        input.threadKey ?? null,
+        input.messageIdHeader ?? null,
+        input.headers ? JSON.stringify(input.headers) : null,
       );
       return db.prepare("SELECT * FROM outbound_messages WHERE id = ?").get(id) as OutboundRow;
+    },
+
+    /** Custom headers recorded at send time; safe to call on legacy rows. */
+    headersOf(row: OutboundRow): Record<string, string> | null {
+      if (!row.headers_json) return null;
+      try {
+        return JSON.parse(row.headers_json) as Record<string, string>;
+      } catch {
+        return null;
+      }
+    },
+
+    /** Puts a failed/bounced message back in the delivery queue. */
+    requeue(tenantId: string, id: string): boolean {
+      const result = db
+        .prepare(
+          `UPDATE outbound_messages SET status = 'pending', error = NULL
+           WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL AND status IN ('failed', 'bounced')`,
+        )
+        .run(tenantId, id);
+      return result.changes > 0;
     },
 
     findById(tenantId: string, id: string): OutboundRow | undefined {
@@ -262,6 +313,33 @@ export function createOutboundDeliveriesRepo(db: Database.Database): OutboundDel
          SET status = 'dead', attempts = ?, last_error = ?, updated_at = ?
          WHERE id = ?`,
       ).run(attempts, error.slice(0, 1000), nowIso(at), id);
+    },
+
+    requeueStale(cutoffIso, at) {
+      const result = db
+        .prepare(
+          `UPDATE outbound_deliveries
+           SET status = 'pending', next_attempt_at = ?, updated_at = ?
+           WHERE status = 'in_flight' AND updated_at < ?`,
+        )
+        .run(nowIso(at), nowIso(at), cutoffIso);
+      return result.changes;
+    },
+
+    resetForRetry(messageId, at) {
+      const now = nowIso(at);
+      const delivery = db
+        .prepare("SELECT id FROM outbound_deliveries WHERE message_id = ? ORDER BY created_at DESC LIMIT 1")
+        .get(messageId) as { id: string } | undefined;
+      if (!delivery) return false;
+      const result = db
+        .prepare(
+          `UPDATE outbound_deliveries
+           SET status = 'pending', attempts = 0, last_error = NULL, next_attempt_at = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(now, now, delivery.id);
+      return result.changes > 0;
     },
   };
 }

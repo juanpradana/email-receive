@@ -4,6 +4,7 @@ import type { MessageRow } from "../db/repo/messages.js";
 import { createMessagesRepo } from "../db/repo/messages.js";
 import { parseEmail, type ParsedEmail } from "./parse.js";
 import { enqueueMessageWebhooks } from "./webhooks.js";
+import { resolveThreadKey } from "./threading.js";
 import type { Storage } from "./storage.js";
 
 const SNIPPET_LENGTH = 200;
@@ -95,6 +96,13 @@ async function persistParsed(
         snippet: snippet(parsed.text),
         htmlPath,
         messageIdHeader: parsed.messageId,
+        inReplyTo: parsed.inReplyTo,
+        references: parsed.references,
+        threadKey: resolveThreadKey(db, message.tenant_id, {
+          inReplyTo: parsed.inReplyTo,
+          references: parsed.references,
+          subject: parsed.subject,
+        }),
       });
 
       enqueueMessageWebhooks(db, message.tenant_id, message.id, publicBaseUrl);

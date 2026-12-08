@@ -75,6 +75,19 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
   app.addContentTypeParser("message/rfc822", { parseAs: "buffer" }, (_request, body, done) => {
     done(null, body);
   });
+
+  // Permissive CORS hook so webmail and external integrations (mobile, staging, CLI)
+  // can talk to the API smoothly regardless of origin (127.0.0.1 vs localhost vs custom host).
+  app.addHook("onRequest", async (request, reply) => {
+    reply.header("Access-Control-Allow-Origin", "*");
+    reply.header("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, DELETE, OPTIONS");
+    reply.header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Requested-With, Accept, X-Ingest-Signature, X-Ingest-Timestamp");
+    if (request.method === "OPTIONS") {
+      reply.header("Access-Control-Max-Age", "86400");
+      return reply.code(204).send();
+    }
+  });
+
   app.register(healthRoutes);
   app.register(ingestRoutes);
   app.register(messageRoutes);
