@@ -1598,6 +1598,23 @@ hr { margin: var(--space-4) 0; border: 0; border-top: 1px solid var(--color-bord
 
 /* Drawer navigation + mobile chrome */
 @media (max-width: 899px) {
+  /* The app owns scrolling on phones. Relying on viewport overflow propagation
+     (body{overflow-x:hidden} + html{height:100%}) leaves Inbox/Sent unscrollable
+     in several mobile browsers; a real inner scroll container always works. */
+  html,
+  body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  .app-shell { height: 100%; min-height: 0; }
+  .main-content {
+    height: 100%;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .main-content--reader { height: 100%; overflow: hidden; }
+  .main-content--full { overflow-y: auto; }
+
   .sidebar { width: min(300px, 86vw); transform: translateX(-100%); box-shadow: var(--shadow-xl); }
   .sidebar.open { transform: translateX(0); }
   .main-content { margin-left: 0; }
