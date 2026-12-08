@@ -1607,6 +1607,8 @@ hr { margin: var(--space-4) 0; border: 0; border-top: 1px solid var(--color-bord
       calc(var(--mobile-nav-height) + var(--safe-bottom) + var(--space-4)) calc(var(--space-3) + var(--safe-left));
   }
   .main-content--reader .mail-view { height: 100%; padding: 0; }
+  /* Sticky bars must park below the fixed mobile topbar, not under it. */
+  .compose-header { top: calc(var(--header-height) + var(--safe-top)); }
   .compose-page {
     padding: calc(var(--header-height) + var(--safe-top)) calc(var(--space-3) + var(--safe-right))
       calc(var(--mobile-nav-height) + var(--safe-bottom) + var(--space-4)) calc(var(--space-3) + var(--safe-left));
