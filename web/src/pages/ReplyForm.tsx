@@ -1,7 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useApp } from "../App.js";
 import { replyTo, describeSendError } from "../lib/api.js";
 import { formatFullDate, splitAddresses, looksLikeEmail } from "../lib/format.js";
+import { defaultSender, useSenderDomains } from "../lib/sender.js";
+import { SenderPicker } from "../components/SenderPicker.js";
 import type { MessageDetail } from "../lib/types.js";
 
 export type ReplyMode = "reply" | "replyAll";
@@ -53,11 +55,17 @@ function quoteOf(message: MessageDetail): string {
 
 export function ReplyForm({ message, mode, onClose, onSent }: ReplyFormProps) {
   const { mailbox, toast } = useApp();
+  const domains = useSenderDomains(mailbox);
 
   const ownAddress = useMemo(
     () => replyFromAddress(message, mailbox?.fromAddr ?? ""),
     [message, mailbox?.fromAddr],
   );
+  const [fromAddr, setFromAddr] = useState(() => defaultSender(ownAddress, []));
+
+  useEffect(() => {
+    setFromAddr((current) => defaultSender(current || ownAddress, domains));
+  }, [domains, ownAddress]);
   const defaultTo = useMemo(() => {
     const sender = message.fromAddr || message.envelopeFrom;
     const match = sender.match(/<([^<>]+)>/);
@@ -108,9 +116,10 @@ export function ReplyForm({ message, mode, onClose, onSent }: ReplyFormProps) {
       const res = await replyTo(mailbox, message.id, {
         to: toList,
         cc: ccList.length > 0 ? ccList : undefined,
-        // Prefer the identity the user configured: replying to a message that
-        // arrived on a subdomain must not invent `me@subdomain`.
-        fromAddr: looksLikeEmail(mailbox.fromAddr) ? mailbox.fromAddr.trim() : undefined,
+        // Send as the identity picked in the card — a reply to a message that
+        // arrived on a subdomain must not invent `me@subdomain`, and the user
+        // may want a different local part or domain entirely.
+        fromAddr: looksLikeEmail(fromAddr) ? fromAddr.trim() : undefined,
         subject: subject.trim() || undefined,
         text: body,
         replyAll: mode === "replyAll",
@@ -158,7 +167,7 @@ export function ReplyForm({ message, mode, onClose, onSent }: ReplyFormProps) {
             <path d="M4 12h15M4 12l6-6M4 12l6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
           <span>{mode === "replyAll" ? "Balas ke semua" : "Balas"}</span>
-          {ownAddress && <span className="reply-from-pill">dari {ownAddress}</span>}
+          {fromAddr && <span className="reply-from-pill">dari {fromAddr}</span>}
         </div>
         <div className="reply-card-header-actions">
           <button
@@ -180,6 +189,20 @@ export function ReplyForm({ message, mode, onClose, onSent }: ReplyFormProps) {
       </div>
 
       <div className="reply-fields">
+        <div className="recipient-row">
+          <label htmlFor="reply-sender-local" className="recipient-label">
+            Dari
+          </label>
+          <SenderPicker
+            domains={domains}
+            value={fromAddr}
+            onChange={setFromAddr}
+            compact
+            disabled={sending}
+            idPrefix="reply-sender"
+          />
+        </div>
+
         <div className="recipient-row">
           <label htmlFor="reply-to" className="recipient-label">
             Ke

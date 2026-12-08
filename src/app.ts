@@ -13,6 +13,7 @@ import { healthRoutes } from "./routes/health.js";
 import { adminRoutes } from "./routes/admin.js";
 import { adminAuthRoutes } from "./routes/adminAuth.js";
 import { ingestRoutes } from "./routes/ingest.js";
+import { identityRoutes } from "./routes/identity.js";
 import { messageRoutes } from "./routes/messages.js";
 import { outboundRoutes } from "./routes/outbound.js";
 import { webhookRoutes } from "./routes/webhooks.js";
@@ -94,6 +95,7 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
 
   app.register(healthRoutes);
   app.register(ingestRoutes);
+  app.register(identityRoutes);
   app.register(messageRoutes);
   app.register(outboundRoutes);
   app.register(webhookRoutes);

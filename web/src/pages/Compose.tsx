@@ -1,11 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../App.js";
 import { sendMessage, describeSendError } from "../lib/api.js";
 import type { ComposeInput } from "../lib/types.js";
+import { defaultSender, useSenderDomains } from "../lib/sender.js";
 import { ConfirmDialog } from "../components/ConfirmDialog.js";
+import { SenderPicker } from "../components/SenderPicker.js";
 
 export function Compose() {
   const { mailbox, toast, setPage } = useApp();
+  const domains = useSenderDomains(mailbox);
+  const [fromAddr, setFromAddr] = useState(() => defaultSender(mailbox?.fromAddr ?? "", []));
   const [to, setTo] = useState("");
   const [cc, setCc] = useState("");
   const [bcc, setBcc] = useState("");
@@ -28,6 +32,19 @@ export function Compose() {
   useEffect(() => {
     toRef.current?.focus();
   }, []);
+
+  // Adopt the configured identity (or the first allowed domain) once the
+  // domain list arrives, unless the user already picked something.
+  useEffect(() => {
+    if (domains.length === 0) return;
+    setFromAddr((current) => (current.trim() ? defaultSender(current, domains) : defaultSender(mailbox?.fromAddr ?? "", domains)));
+  }, [domains, mailbox?.fromAddr]);
+
+  const senderInvalid = useMemo(() => {
+    if (!fromAddr.trim() || !fromAddr.includes("@")) return false;
+    const domain = fromAddr.split("@").pop()?.toLowerCase() ?? "";
+    return domains.length > 0 && !domains.includes(domain);
+  }, [fromAddr, domains]);
 
   function clearForm() {
     setTo("");
@@ -55,11 +72,19 @@ export function Compose() {
       toast({ type: "error", title: "Belum terhubung", message: "Hubungkan mailbox dulu di Settings." });
       return;
     }
-    if (!mailbox.fromAddr.trim()) {
+    if (!fromAddr.trim() || !fromAddr.includes("@")) {
       toast({
         type: "error",
         title: "Alamat pengirim kosong",
-        message: "Isi “Default Sender Address” di Settings dengan alamat@domainmu.",
+        message: "Isi nama dan pilih domain pengirim (mis. nyak@farzani.shop).",
+      });
+      return;
+    }
+    if (senderInvalid) {
+      toast({
+        type: "error",
+        title: "Domain pengirim tidak terdaftar",
+        message: `Domain ${fromAddr.split("@").pop()} belum terdaftar untuk akun ini. Pilih ${domains.join(" atau ")}.`,
       });
       return;
     }
@@ -78,7 +103,7 @@ export function Compose() {
     setSendError(null);
     try {
       const payload: ComposeInput = {
-        fromAddr: mailbox.fromAddr,
+        fromAddr: fromAddr.trim(),
         to: toList,
         cc: parseAddresses(cc),
         bcc: parseAddresses(bcc),
@@ -170,6 +195,17 @@ export function Compose() {
       )}
 
       <div className="compose-fields">
+        <div className="field-group">
+          <label htmlFor="sender-local" className="field-label">
+            Dari
+          </label>
+          <SenderPicker domains={domains} value={fromAddr} onChange={setFromAddr} idPrefix="sender" />
+          <p className="field-hint">
+            Bebas memilih nama apa pun pada domain yang terdaftar
+            {domains.length > 0 ? ` (${domains.join(", ")})` : ""}. Alamat ini juga dipakai untuk balasan.
+          </p>
+        </div>
+
         <div className="field-group">
           <div className="recipient-row">
             <label htmlFor="to" className="recipient-label">

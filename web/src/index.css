@@ -2093,6 +2093,15 @@ kbd {
 .reply-card .field-input,
 .reply-card .field-textarea { background: var(--color-bg-elevated); }
 
+/* Sender identity: free local part + domain dropdown */
+.sender-picker { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.sender-picker-local { flex: 0 1 220px; min-width: 120px; }
+.sender-picker-at { color: var(--color-fg-muted); font-family: var(--font-mono); }
+.sender-picker-domain { flex: 0 1 240px; min-width: 140px; }
+.sender-picker--compact { flex: 1; }
+.sender-picker--compact .field-input { padding-block: var(--space-1); }
+.reply-fields .sender-picker { flex: 1; }
+
 .thread-list {
   display: flex;
   flex-direction: column;

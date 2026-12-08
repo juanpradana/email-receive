@@ -152,6 +152,14 @@ export interface SendResponse {
   transient?: boolean;
 }
 
+/** Identity of the calling API key: the sender addresses it may use. */
+export interface AccountIdentity {
+  tenant: { id: string; name: string };
+  /** Domains registered for the tenant — any local part is a valid sender. */
+  domains: string[];
+  key: { id: string; name: string | null; scopes: string[] };
+}
+
 /** API error */
 export class ApiError extends Error {
   readonly status: number;

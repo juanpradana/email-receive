@@ -1,5 +1,6 @@
 import type { Mailbox } from "./mailbox.js";
 import type {
+  AccountIdentity,
   ComposeInput,
   MessageDetail,
   MessageListItem,
@@ -252,6 +253,11 @@ export async function checkServerHealth(baseUrl: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Which sender addresses this API key is allowed to use (its tenant's domains). */
+export async function fetchIdentity(mailbox: Mailbox): Promise<AccountIdentity> {
+  return (await request(mailbox, "GET", "/v1/me")) as AccountIdentity;
 }
 
 interface AdminTenant {
