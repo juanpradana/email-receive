@@ -1249,6 +1249,9 @@ hr { margin: var(--space-4) 0; border: 0; border-top: 1px solid var(--color-bord
   .detail-chips { grid-column: 2 / -1; }
 }
 .status-pill, .copy-button { min-height: 24px; }
+/* The chip must not break mid-label on narrow screens ("Copy" / "ID"). */
+.copy-button { white-space: nowrap; }
+.detail-chips { row-gap: var(--space-1); }
 
 .detail-section { padding: var(--space-4) var(--space-6); border-bottom: 1px solid var(--color-border); }
 .detail-section:last-of-type { border-bottom: none; }
