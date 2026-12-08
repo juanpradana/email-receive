@@ -1236,7 +1236,19 @@ hr { margin: var(--space-4) 0; border: 0; border-top: 1px solid var(--color-bord
 .detail-dot { width: 3px; height: 3px; border-radius: 50%; background: var(--color-border-strong); flex-shrink: 0; }
 .detail-time { font-size: var(--text-xs); color: var(--color-fg-subtle); }
 .detail-to { font-size: var(--text-xs); color: var(--color-fg-subtle); overflow-wrap: anywhere; }
-.detail-chips { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; grid-column: 1 / -1; }
+.detail-chips {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  margin-top: var(--space-1);
+}
+@media (min-width: 640px) {
+  /* Keep one left axis: chips line up with the identity column, not the avatar. */
+  .detail-chips { grid-column: 2 / -1; }
+}
+.status-pill, .copy-button { min-height: 24px; }
 
 .detail-section { padding: var(--space-4) var(--space-6); border-bottom: 1px solid var(--color-border); }
 .detail-section:last-of-type { border-bottom: none; }
