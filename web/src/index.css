@@ -1079,9 +1079,14 @@ hr { margin: var(--space-4) 0; border: 0; border-top: 1px solid var(--color-bord
 }
 .message-row:hover { border-color: var(--color-border-strong); box-shadow: var(--shadow-sm); }
 .message-row.is-active { border-color: var(--color-accent); box-shadow: 0 0 0 3px var(--color-accent-soft); }
-.message-row.unread { background: color-mix(in srgb, var(--color-accent-soft) 45%, var(--color-bg-elevated)); }
+.message-row.unread {
+  background: color-mix(in srgb, var(--color-accent-soft) 70%, var(--color-bg-elevated));
+  border-color: color-mix(in srgb, var(--color-accent) 26%, var(--color-border));
+  border-left: 3px solid var(--color-accent);
+}
 .message-row.unread .message-sender,
 .message-row.unread .message-subject { font-weight: var(--font-semibold); color: var(--color-fg); }
+.message-row.unread .message-preview { color: var(--color-fg-muted); }
 
 .direction-mark {
   display: inline-flex;
