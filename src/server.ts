@@ -5,6 +5,7 @@ import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { createLocalStorage } from "./services/storage.js";
 import { createMailProvider } from "./services/mail/index.js";
+import { createAdminAuthGuard } from "./auth/apiKey.js";
 import { processPending } from "./services/pipeline.js";
 import { deliverPending } from "./services/webhooks.js";
 import { deliverOutboundPending } from "./services/outbound.js";
@@ -35,7 +36,14 @@ if (config.resendApiKey) {
   }
 }
 
-const app = buildApp({ config, db, storage, mailProvider, webDist });
+const adminAuthGuard = createAdminAuthGuard(db, config.adminBootstrapToken);
+if (config.adminBootstrapEmail && config.adminBootstrapPassword) {
+  // Keeps the email/password login working across deploys (re-hashes the
+  // configured password on boot).
+  adminAuthGuard.ensureBootstrapUser(config.adminBootstrapEmail, config.adminBootstrapPassword);
+}
+
+const app = buildApp({ config, db, storage, mailProvider, webDist, adminAuthGuard });
 
 try {
   await app.listen({ port: config.port, host: config.host });

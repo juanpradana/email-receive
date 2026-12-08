@@ -1,6 +1,10 @@
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import type Database from "better-sqlite3";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { ApiKeysRepo, ApiScope } from "../db/repo/apiKeys.js";
+import { createAdminSessionsRepo, createAdminUsersRepo } from "../db/repo/adminUsers.js";
+import { newId } from "../db/client.js";
+import { generateSessionToken, hashPassword, verifyPassword } from "./password.js";
 
 const KEY_PREFIX = "ek_";
 const SCRYPT_KEYLEN = 32;
@@ -89,8 +93,91 @@ export function requireAdminToken(expected: string) {
   };
 }
 
+export interface AdminAuthContext {
+  kind: "legacy-token" | "admin-session";
+  userId?: string;
+}
+
+export interface AdminAuthGuard {
+  /** Accepts either the bootstrap token or a live email/password session. */
+  authenticateAdmin: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
+  login(email: string, password: string): Promise<string | null>;
+  logout(token: string): Promise<boolean>;
+  /** Creates or re-hashes the bootstrap admin user from the environment. */
+  ensureBootstrapUser(email: string, password: string): void;
+}
+
+export function generateAdminSessionToken(): string {
+  return generateSessionToken();
+}
+
+export function hashAdminSessionToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+/**
+ * Admin API authentication for the webmail's login screen: email/password
+ * sessions (`at_…` tokens, 24h TTL) layered on top of the bootstrap token so
+ * scripts and the first-run setup keep working unchanged.
+ */
+export function createAdminAuthGuard(db: Database.Database, legacyToken: string): AdminAuthGuard {
+  const users = createAdminUsersRepo(db);
+  const sessions = createAdminSessionsRepo(db);
+  const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+  const authenticateAdmin = async (request: FastifyRequest, reply: FastifyReply) => {
+    const token = bearer(request.headers.authorization);
+    if (!token) {
+      await reply.code(401).send({ error: "unauthorized" });
+      return;
+    }
+
+    const provided = Buffer.from(token);
+    const expected = Buffer.from(legacyToken);
+    if (provided.length === expected.length && timingSafeEqual(provided, expected)) {
+      request.adminAuth = { kind: "legacy-token" };
+      return;
+    }
+
+    const session = sessions.findActiveByTokenHash(hashAdminSessionToken(token));
+    if (session) {
+      request.adminAuth = { kind: "admin-session", userId: session.user_id };
+      return;
+    }
+
+    await reply.code(401).send({ error: "unauthorized" });
+  };
+
+  const login = async (email: string, password: string): Promise<string | null> => {
+    const user = users.findByEmail(email);
+    if (!user || !verifyPassword(password, user.password_hash)) return null;
+    const token = generateSessionToken();
+    sessions.create(user.id, hashAdminSessionToken(token), SESSION_TTL_MS);
+    return token;
+  };
+
+  const logout = async (token: string): Promise<boolean> => sessions.deleteByTokenHash(hashAdminSessionToken(token));
+
+  const ensureBootstrapUser = (email: string, password: string) => {
+    const existing = users.findByEmail(email);
+    if (existing) {
+      db.prepare("UPDATE admin_users SET password_hash = ? WHERE id = ?").run(hashPassword(password), existing.id);
+      return;
+    }
+    db.prepare("INSERT INTO admin_users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)").run(
+      newId(),
+      email,
+      hashPassword(password),
+      new Date().toISOString(),
+    );
+  };
+
+  return { authenticateAdmin, login, logout, ensureBootstrapUser };
+}
+
 declare module "fastify" {
   interface FastifyRequest {
     auth?: AuthContext;
+    adminAuth?: AdminAuthContext;
   }
 }

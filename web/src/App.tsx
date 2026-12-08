@@ -17,6 +17,9 @@ import { Settings } from "./pages/Settings.js";
 import { Toasts } from "./components/Toasts.js";
 import { checkServerHealth } from "./lib/api.js";
 import { loadMailbox, saveMailbox, clearMailbox } from "./lib/mailbox.js";
+import { loadAdminSession } from "./lib/adminApi.js";
+import { AdminLogin } from "./pages/admin/Login.js";
+import { AdminDashboard } from "./pages/admin/Dashboard.js";
 import type { Mailbox, Page, Theme, Toast } from "./lib/types.js";
 
 /** Tri-state so the sidebar can show "checking" instead of a false "offline". */
@@ -96,11 +99,21 @@ function SettingsIcon() {
   );
 }
 
+function AdminIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 3 4.5 6v5.4c0 4.4 3.1 8.1 7.5 9.6 4.4-1.5 7.5-5.2 7.5-9.6V6L12 3Z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="m9 12 2 2 4-4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 const NAV_ICONS: Record<string, ReactNode> = {
   inbox: <InboxIcon />,
   sent: <SentIcon />,
   compose: <ComposeIcon />,
   settings: <SettingsIcon />,
+  admin: <AdminIcon />,
   read: <InboxIcon />,
   "sent-detail": <SentIcon />,
 };
@@ -132,6 +145,7 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [health, setHealth] = useState<Health>("checking");
   const [unreadCount, setUnreadCount] = useState(0);
+  const [adminAuthed, setAdminAuthed] = useState(() => Boolean(loadAdminSession()));
   /** Which list the reader was opened from, so "back" returns there. */
   const readerOriginRef = useRef<"inbox" | "sent">("inbox");
   const hamburgerRef = useRef<HTMLButtonElement>(null);
@@ -362,19 +376,34 @@ export function App() {
         return <Compose />;
       case "settings":
         return <Settings />;
+      case "admin":
+        return adminAuthed ? (
+          <AdminDashboard onLoggedOut={() => setAdminAuthed(false)} />
+        ) : (
+          <AdminLogin onSuccess={() => setAdminAuthed(true)} />
+        );
       case "inbox":
       default:
         return <Inbox />;
     }
   };
 
-  /* First run: no credentials yet — go straight to the connect form. */
+  /* First run: no credentials yet — go straight to the connect form, unless
+   * the operator opened the admin (login / provisioning) screen. */
   if (!mailbox) {
     return (
       <AppContext.Provider value={ctx}>
         <div className="app-shell app-shell--connect">
           <main className="main-content main-content--full">
-            <Settings />
+            {page === "admin" ? (
+              adminAuthed ? (
+                <AdminDashboard onLoggedOut={() => setAdminAuthed(false)} />
+              ) : (
+                <AdminLogin onSuccess={() => setAdminAuthed(true)} />
+              )
+            ) : (
+              <Settings />
+            )}
           </main>
           <Toasts toasts={toasts} onDismiss={dismissToast} />
         </div>
@@ -445,6 +474,17 @@ export function App() {
               </span>
               <span>Settings</span>
             </button>
+            <button
+              type="button"
+              className={`nav-item${activeNav === "admin" ? " active" : ""}`}
+              aria-current={activeNav === "admin" ? "page" : undefined}
+              onClick={() => setPage("admin")}
+            >
+              <span className="nav-icon" aria-hidden="true">
+                <AdminIcon />
+              </span>
+              <span>Admin</span>
+            </button>
           </nav>
 
           <div className="sidebar-footer">
@@ -495,7 +535,7 @@ export function App() {
                         <path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
                       </svg>
                     </button>
-                    <span className="mobile-title">{activeNav === "inbox" ? "Inbox" : activeNav === "sent" ? "Sent" : activeNav === "compose" ? "Compose" : "Settings"}</span>
+                    <span className="mobile-title">{activeNav === "inbox" ? "Inbox" : activeNav === "sent" ? "Sent" : activeNav === "compose" ? "Compose" : activeNav === "admin" ? "Admin" : "Settings"}</span>
                     <button className="icon-button" type="button" aria-label="Compose message" onClick={() => setPage("compose")}>
                       <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                         <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />

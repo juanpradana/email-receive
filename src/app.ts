@@ -8,8 +8,10 @@ import type { AppConfig } from "./config.js";
 import type { Storage } from "./services/storage.js";
 import type { MailProvider } from "./services/mail/provider.js";
 import { requireAdminToken } from "./auth/apiKey.js";
+import type { AdminAuthGuard } from "./auth/apiKey.js";
 import { healthRoutes } from "./routes/health.js";
 import { adminRoutes } from "./routes/admin.js";
+import { adminAuthRoutes } from "./routes/adminAuth.js";
 import { ingestRoutes } from "./routes/ingest.js";
 import { messageRoutes } from "./routes/messages.js";
 import { outboundRoutes } from "./routes/outbound.js";
@@ -23,6 +25,8 @@ export interface AppDependencies {
   mailProvider?: MailProvider | null;
   /** Directory the webmail SPA is built into; when present, it is served as static files. */
   webDist?: string;
+  /** Session-based admin auth for the webmail login screen (optional). */
+  adminAuthGuard?: AdminAuthGuard;
 }
 
 /** Serves the built webmail SPA from `webDist` if that directory exists. */
@@ -94,8 +98,16 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
   app.register(outboundRoutes);
   app.register(webhookRoutes);
 
+  // Public admin login/logout (email + password → session token).
+  if (deps.adminAuthGuard) {
+    app.register(adminAuthRoutes);
+  }
+
   app.register(async (adminApp) => {
-    adminApp.addHook("preHandler", requireAdminToken(deps.config.adminBootstrapToken));
+    adminApp.addHook(
+      "preHandler",
+      deps.adminAuthGuard ? deps.adminAuthGuard.authenticateAdmin : requireAdminToken(deps.config.adminBootstrapToken),
+    );
     adminApp.register(adminRoutes);
   });
 
@@ -109,6 +121,6 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
 
 declare module "fastify" {
   interface FastifyInstance {
-    deps: AppDependencies;
+    deps: AppDependencies & { adminAuthGuard?: AdminAuthGuard };
   }
 }

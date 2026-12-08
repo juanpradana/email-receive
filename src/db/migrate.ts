@@ -208,6 +208,26 @@ export function migrate(db: Database.Database): void {
   // rebuild, and every consumer of this schema runs migrate() at boot.
   db.exec(OUTBOUND_SQL);
 
+  // Admin login (email + password → session token). Created outside the
+  // versioned loop for the same reason as the outbound tables: older volumes
+  // must gain the tables without a rebuild.
+  db.exec(`
+CREATE TABLE IF NOT EXISTS admin_users (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS admin_sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS admin_sessions_user ON admin_sessions(user_id, expires_at DESC);
+`);
+
   applyConversationSchema(db);
 }
 

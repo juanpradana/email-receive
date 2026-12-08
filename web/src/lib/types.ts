@@ -163,7 +163,7 @@ export class ApiError extends Error {
 }
 
 /** App page types */
-export type Page = 'inbox' | 'read' | 'sent' | 'sent-detail' | 'compose' | 'settings';
+export type Page = 'inbox' | 'read' | 'sent' | 'sent-detail' | 'compose' | 'settings' | 'admin';
 
 /** Theme preference */
 export type Theme = 'system' | 'light' | 'dark';
