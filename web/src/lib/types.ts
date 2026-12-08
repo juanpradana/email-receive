@@ -133,6 +133,8 @@ export interface ReplyInput {
   to?: string[];
   cc?: string[];
   bcc?: string[];
+  /** Sending identity; defaults to the address that received the original. */
+  fromAddr?: string;
   subject?: string;
   html?: string;
   text?: string;

@@ -325,6 +325,27 @@ describe("conversation view", () => {
     expect(res.statusCode).toBe(400);
     expect(sent).toHaveLength(0);
   });
+
+  it("sends from the identity the client chooses when the original arrived on another domain", async () => {
+    const acme = tenant();
+    createTenantsRepo(db).addDomain(acme.id, "mail.acme.test");
+    const messageId = inbound(acme.id, {
+      id: "m1",
+      subject: "Arrived on a subdomain",
+      messageIdHeader: "<sub@external.test>",
+      to: "inbox@mail.acme.test",
+    });
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/v1/messages/${messageId}/reply`,
+      headers: auth(acme.key),
+      payload: { text: "halo", fromAddr: "me@acme.test" },
+    });
+
+    expect(res.statusCode).toBe(202);
+    expect(sent[0]!.fromAddr).toBe("me@acme.test");
+  });
 });
 
 describe("HTML body endpoint", () => {

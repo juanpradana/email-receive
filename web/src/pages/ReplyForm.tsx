@@ -108,6 +108,9 @@ export function ReplyForm({ message, mode, onClose, onSent }: ReplyFormProps) {
       const res = await replyTo(mailbox, message.id, {
         to: toList,
         cc: ccList.length > 0 ? ccList : undefined,
+        // Prefer the identity the user configured: replying to a message that
+        // arrived on a subdomain must not invent `me@subdomain`.
+        fromAddr: looksLikeEmail(mailbox.fromAddr) ? mailbox.fromAddr.trim() : undefined,
         subject: subject.trim() || undefined,
         text: body,
         replyAll: mode === "replyAll",
