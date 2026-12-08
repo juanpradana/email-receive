@@ -27,12 +27,25 @@ export const ingestRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const verification = verifier.verify(request.headers["x-ingest-signature"] as string | undefined, bytes);
+    const envelopeFrom = request.headers["x-envelope-from"];
+    const envelopeTo = request.headers["x-envelope-to"];
+
+    request.log.info(
+      {
+        bytes: bytes.length,
+        ok: verification.ok,
+        reason: verification.reason,
+        envelopeFrom,
+        envelopeTo,
+        source: request.ip,
+      },
+      "ingest request",
+    );
+
     if (!verification.ok) {
       return reply.code(401).send({ error: "invalid_signature", reason: verification.reason });
     }
 
-    const envelopeFrom = request.headers["x-envelope-from"];
-    const envelopeTo = request.headers["x-envelope-to"];
     if (typeof envelopeFrom !== "string" || typeof envelopeTo !== "string") {
       return reply.code(400).send({ error: "missing_envelope_headers" });
     }
