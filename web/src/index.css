@@ -2173,6 +2173,7 @@ kbd {
   max-width: 520px;
 }
 .setup-actions { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
+.setup-admin-link { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px dashed var(--color-border); }
 
 @media (max-width: 639px) {
   .html-frame { height: 62vh; }

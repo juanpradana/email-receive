@@ -241,6 +241,13 @@ export function Settings({ onSubmit }: SettingsProps) {
                   </div>
                 </form>
               )}
+
+              <p className="field-hint setup-admin-link">
+                Sudah punya akun admin (email + password)?{" "}
+                <button type="button" className="toggle-link" onClick={() => setPage("admin")}>
+                  Masuk ke panel admin
+                </button>
+              </p>
             </div>
           </section>
         )}
