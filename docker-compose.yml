@@ -7,7 +7,10 @@ services:
     environment:
       DATA_DIR: /data
     ports:
-      - "127.0.0.1:3000:3000"
+      # Bound to the Docker bridge gateway: the nginx reverse proxy reaches the
+      # API through host.docker.internal (172.17.0.1), and nothing is exposed
+      # on a public interface.
+      - "172.17.0.1:3000:3000"
     volumes:
       - email-data:/data
     read_only: true
