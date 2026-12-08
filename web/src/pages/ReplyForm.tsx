@@ -42,9 +42,9 @@ function replyAllCc(message: MessageDetail, ownAddress: string, to: string[]): s
 
 /** `> quoted` form of the message we are answering. */
 function quoteOf(message: MessageDetail): string {
-  const header = `Pada ${formatFullDate(message.receivedAt)}, ${
+  const header = `On ${formatFullDate(message.receivedAt)}, ${
     message.fromName || message.fromAddr || message.envelopeFrom
-  } menulis:`;
+  } wrote:`;
   const body = (message.bodyText ?? message.snippet ?? "").trim();
   const quoted = body
     .split(/\r?\n/)
@@ -59,74 +59,76 @@ export function ReplyForm({ message, mode, onClose, onSent }: ReplyFormProps) {
 
   const ownAddress = useMemo(
     () => replyFromAddress(message, mailbox?.fromAddr ?? ""),
-    [message, mailbox?.fromAddr],
+    [message, mailbox?.fromAddr]
   );
-  const [fromAddr, setFromAddr] = useState(() => defaultSender(ownAddress, []));
-
-  useEffect(() => {
-    setFromAddr((current) => defaultSender(current || ownAddress, domains));
-  }, [domains, ownAddress]);
   const defaultTo = useMemo(() => {
     const sender = message.fromAddr || message.envelopeFrom;
     const match = sender.match(/<([^<>]+)>/);
     return (match?.[1] ?? sender).trim();
   }, [message]);
 
+  const [fromAddr, setFromAddr] = useState(() => defaultSender(ownAddress, []));
   const [to, setTo] = useState(defaultTo);
-  const [cc, setCc] = useState(() =>
-    mode === "replyAll" ? replyAllCc(message, ownAddress, [defaultTo]).join(", ") : "",
-  );
+  const [cc, setCc] = useState(() => (mode === "replyAll" ? replyAllCc(message, ownAddress, [defaultTo]).join(", ") : ""));
   const [showCc, setShowCc] = useState(mode === "replyAll");
   const [subject, setSubject] = useState(
-    /^\s*re\s*:/i.test(message.subject ?? "") ? message.subject ?? "" : `Re: ${message.subject ?? ""}`.trim(),
+    /^\s*re\s*:/i.test(message.subject ?? "") ? message.subject ?? "" : `Re: ${message.subject ?? ""}`.trim()
   );
-  const [text, setText] = useState(() => quoteOf(message));
+  const [body, setBody] = useState("");
   const [includeQuote, setIncludeQuote] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFromAddr((current) => defaultSender(current || ownAddress, domains));
+  }, [domains, ownAddress]);
 
   async function submit(event?: React.FormEvent) {
     event?.preventDefault();
     if (sending) return;
     if (!mailbox) {
-      toast({ type: "error", title: "Belum terhubung", message: "Hubungkan mailbox dulu di Settings." });
+      toast({ type: "error", title: "Not connected", message: "Connect a mailbox in Settings first." });
       return;
     }
 
     const toList = splitAddresses(to);
     const ccList = splitAddresses(cc);
     if (toList.length === 0) {
-      setError("Isi minimal satu alamat tujuan.");
+      setError("Add at least one recipient.");
       return;
     }
     const invalid = [...toList, ...ccList].find((address) => !looksLikeEmail(address));
     if (invalid) {
-      setError(`Alamat tidak valid: ${invalid}`);
+      setError(`Invalid address: ${invalid}`);
       return;
     }
-    const body = text.trim();
-    if (!body) {
-      setError("Tulis isi balasan dulu.");
+    if (!body.trim()) {
+      setError("Write a reply first.");
+      return;
+    }
+    if (!looksLikeEmail(fromAddr)) {
+      setError("Pick a valid sender address.");
       return;
     }
 
     setSending(true);
     setError(null);
     try {
+      const text = includeQuote ? `${body.trim()}${quoteOf(message)}` : body.trim();
       const res = await replyTo(mailbox, message.id, {
         to: toList,
         cc: ccList.length > 0 ? ccList : undefined,
         // Send as the identity picked in the card — a reply to a message that
-        // arrived on a subdomain must not invent `me@subdomain`, and the user
-        // may want a different local part or domain entirely.
-        fromAddr: looksLikeEmail(fromAddr) ? fromAddr.trim() : undefined,
+        // arrived on a subdomain must not invent `me@subdomain`, and the user may
+        // want a different local part or domain entirely.
+        fromAddr,
         subject: subject.trim() || undefined,
-        text: body,
+        text,
         replyAll: mode === "replyAll",
       });
 
       if (res.accepted) {
-        toast({ type: "success", title: "Balasan terkirim", message: `Terkirim ke ${toList.join(", ")}.` });
+        toast({ type: "success", title: "Reply sent", message: `Delivered to ${toList.join(", ")}.` });
         onSent?.();
         onClose?.();
       } else {
@@ -134,15 +136,15 @@ export function ReplyForm({ message, mode, onClose, onSent }: ReplyFormProps) {
         setError(reason);
         toast({
           type: res.transient ? "warning" : "error",
-          title: res.transient ? "Gagal sementara" : "Balasan gagal",
-          message: res.transient ? `${reason} Sistem akan mencoba lagi otomatis.` : reason,
+          title: res.transient ? "Temporary failure" : "Reply failed",
+          message: res.transient ? `${reason} It will be retried automatically.` : reason,
         });
       }
     } catch (e: unknown) {
       const err = e as { status?: number; code?: string; message?: string };
       const reason = describeSendError(err?.status === 403 ? "forbidden" : err?.code, err?.message);
       setError(reason);
-      toast({ type: "error", title: "Balasan gagal", message: reason });
+      toast({ type: "error", title: "Reply failed", message: reason });
     } finally {
       setSending(false);
     }
@@ -166,8 +168,8 @@ export function ReplyForm({ message, mode, onClose, onSent }: ReplyFormProps) {
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M4 12h15M4 12l6-6M4 12l6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-          <span>{mode === "replyAll" ? "Balas ke semua" : "Balas"}</span>
-          {fromAddr && <span className="reply-from-pill">dari {fromAddr}</span>}
+          <span>{mode === "replyAll" ? "Reply all" : "Reply"}</span>
+          {fromAddr && <span className="reply-from-pill">from {fromAddr}</span>}
         </div>
         <div className="reply-card-header-actions">
           <button
@@ -176,10 +178,10 @@ export function ReplyForm({ message, mode, onClose, onSent }: ReplyFormProps) {
             onClick={() => setIncludeQuote((value) => !value)}
             aria-pressed={includeQuote}
           >
-            {includeQuote ? "Sembunyikan kutipan" : "Sertakan kutipan"}
+            {includeQuote ? "Hide quote" : "Include quote"}
           </button>
           {onClose && (
-            <button type="button" className="icon-button" onClick={onClose} aria-label="Tutup form balasan">
+            <button type="button" className="icon-button" onClick={onClose} aria-label="Close reply form" title="Close">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="m6 6 12 12M18 6 6 18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
               </svg>
@@ -191,7 +193,7 @@ export function ReplyForm({ message, mode, onClose, onSent }: ReplyFormProps) {
       <div className="reply-fields">
         <div className="recipient-row">
           <label htmlFor="reply-sender-local" className="recipient-label">
-            Dari
+            From
           </label>
           <SenderPicker
             domains={domains}
@@ -205,7 +207,7 @@ export function ReplyForm({ message, mode, onClose, onSent }: ReplyFormProps) {
 
         <div className="recipient-row">
           <label htmlFor="reply-to" className="recipient-label">
-            Ke
+            To
           </label>
           <input
             id="reply-to"
@@ -246,7 +248,7 @@ export function ReplyForm({ message, mode, onClose, onSent }: ReplyFormProps) {
 
         <div className="recipient-row">
           <label htmlFor="reply-subject" className="recipient-label">
-            Subjek
+            Subject
           </label>
           <input
             id="reply-subject"
@@ -259,10 +261,10 @@ export function ReplyForm({ message, mode, onClose, onSent }: ReplyFormProps) {
 
         <textarea
           className="field-textarea reply-textarea"
-          value={text}
-          onChange={(event) => setText(event.target.value)}
+          value={body}
+          onChange={(event) => setBody(event.target.value)}
           onKeyDown={onKeyDown}
-          placeholder="Tulis balasan di atas kutipan…"
+          placeholder="Write your reply…"
           rows={8}
           disabled={sending}
           autoFocus
@@ -277,17 +279,17 @@ export function ReplyForm({ message, mode, onClose, onSent }: ReplyFormProps) {
 
       <div className="reply-card-actions">
         <span className="reply-hint">
-          <kbd className="mono">Ctrl</kbd>/<kbd className="mono">⌘</kbd> + <kbd className="mono">Enter</kbd> untuk kirim
+          <kbd className="mono">Ctrl</kbd>/<kbd className="mono">⌘</kbd> + <kbd className="mono">Enter</kbd> to send
         </span>
         <div className="button-group">
           {onClose && (
             <button type="button" className="button button-secondary button-small" onClick={onClose} disabled={sending}>
-              Batal
+              Cancel
             </button>
           )}
-          <button type="submit" className="button button-primary button-small" disabled={sending || !to.trim() || !text.trim()}>
+          <button type="submit" className="button button-primary button-small" disabled={sending || !to.trim() || !body.trim()}>
             {sending && <span className="spinner" aria-hidden="true" />}
-            {sending ? "Mengirim…" : "Kirim balasan"}
+            {sending ? "Sending…" : "Send reply"}
           </button>
         </div>
       </div>

@@ -3,6 +3,7 @@ import { useApp } from "../App.js";
 import { sendMessage, describeSendError } from "../lib/api.js";
 import type { ComposeInput } from "../lib/types.js";
 import { defaultSender, useSenderDomains } from "../lib/sender.js";
+import { splitAddresses, looksLikeEmail } from "../lib/format.js";
 import { ConfirmDialog } from "../components/ConfirmDialog.js";
 import { SenderPicker } from "../components/SenderPicker.js";
 
@@ -25,26 +26,21 @@ export function Compose() {
 
   const toRef = useRef<HTMLInputElement>(null);
 
-  const hasContent = Boolean(
-    to.trim() || cc.trim() || bcc.trim() || subject.trim() || text.trim() || html.trim()
-  );
+  const hasContent = Boolean(to.trim() || cc.trim() || bcc.trim() || subject.trim() || text.trim() || html.trim());
 
   useEffect(() => {
     toRef.current?.focus();
   }, []);
 
-  // Adopt the configured identity (or the first allowed domain) once the
-  // domain list arrives, unless the user already picked something.
+  // Adopt the configured identity (or the first allowed domain) once the domain
+  // list arrives, unless the user already picked something.
   useEffect(() => {
     if (domains.length === 0) return;
-    setFromAddr((current) => (current.trim() ? defaultSender(current, domains) : defaultSender(mailbox?.fromAddr ?? "", domains)));
+    setFromAddr((current) => defaultSender(current.trim() ? current : mailbox?.fromAddr ?? "", domains));
   }, [domains, mailbox?.fromAddr]);
 
-  const senderInvalid = useMemo(() => {
-    if (!fromAddr.trim() || !fromAddr.includes("@")) return false;
-    const domain = fromAddr.split("@").pop()?.toLowerCase() ?? "";
-    return domains.length > 0 && !domains.includes(domain);
-  }, [fromAddr, domains]);
+  const senderDomain = fromAddr.split("@").pop()?.toLowerCase() ?? "";
+  const senderInvalid = Boolean(senderDomain) && domains.length > 0 && !domains.includes(senderDomain);
 
   function clearForm() {
     setTo("");
@@ -58,44 +54,38 @@ export function Compose() {
     setShowBcc(false);
   }
 
-  function parseAddresses(raw: string): string[] {
-    return raw
-      .split(/[,;\n]/)
-      .map((value) => value.trim())
-      .filter(Boolean);
-  }
-
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (sending) return;
     if (!mailbox) {
-      toast({ type: "error", title: "Belum terhubung", message: "Hubungkan mailbox dulu di Settings." });
+      toast({ type: "error", title: "Not connected", message: "Connect a mailbox in Settings first." });
       return;
     }
-    if (!fromAddr.trim() || !fromAddr.includes("@")) {
-      toast({
-        type: "error",
-        title: "Alamat pengirim kosong",
-        message: "Isi nama dan pilih domain pengirim (mis. nyak@farzani.shop).",
-      });
+    if (!looksLikeEmail(fromAddr)) {
+      toast({ type: "error", title: "Sender address missing", message: "Enter a name and pick a sending domain." });
       return;
     }
     if (senderInvalid) {
       toast({
         type: "error",
-        title: "Domain pengirim tidak terdaftar",
-        message: `Domain ${fromAddr.split("@").pop()} belum terdaftar untuk akun ini. Pilih ${domains.join(" atau ")}.`,
+        title: "Domain not registered",
+        message: `${senderDomain} is not registered for this account. Choose ${domains.join(" or ")}.`,
       });
       return;
     }
-    const toList = parseAddresses(to);
+    const toList = splitAddresses(to);
     if (!toList.length) {
-      toast({ type: "error", title: "Penerima wajib diisi", message: "Minimal satu alamat di kolom Ke." });
+      toast({ type: "error", title: "Recipient required", message: "Add at least one address in the To field." });
       toRef.current?.focus();
       return;
     }
+    const invalid = [...toList, ...splitAddresses(cc), ...splitAddresses(bcc)].find((address) => !looksLikeEmail(address));
+    if (invalid) {
+      toast({ type: "error", title: "Invalid address", message: invalid });
+      return;
+    }
     if (!text.trim() && !html.trim()) {
-      toast({ type: "error", title: "Isi pesan kosong", message: "Tulis isi pesan teks atau HTML." });
+      toast({ type: "error", title: "Message is empty", message: "Write a plain-text or HTML body." });
       return;
     }
 
@@ -105,31 +95,27 @@ export function Compose() {
       const payload: ComposeInput = {
         fromAddr: fromAddr.trim(),
         to: toList,
-        cc: parseAddresses(cc),
-        bcc: parseAddresses(bcc),
+        cc: splitAddresses(cc),
+        bcc: splitAddresses(bcc),
         subject: subject.trim(),
         text: text.trim() || undefined,
         html: html.trim() || undefined,
       };
       const res = await sendMessage(mailbox, payload);
       if (res.accepted) {
-        toast({
-          type: "success",
-          title: "Pesan terkirim",
-          message: `Dikirim ke ${payload.to.length} penerima.`,
-        });
+        toast({ type: "success", title: "Message sent", message: `Delivered to ${payload.to.length} recipient(s).` });
         clearForm();
         setPage("sent");
       } else {
         const msg = describeSendError(res.error, res.error);
         setSendError(msg);
-        toast({ type: "error", title: "Gagal mengirim", message: msg });
+        toast({ type: "error", title: "Could not send", message: msg });
       }
     } catch (e: unknown) {
       const err = e as { code?: string; message?: string };
       const msg = describeSendError(err?.code, err?.message);
       setSendError(msg);
-      toast({ type: "error", title: "Gagal mengirim", message: msg });
+      toast({ type: "error", title: "Could not send", message: msg });
     } finally {
       setSending(false);
     }
@@ -153,13 +139,16 @@ export function Compose() {
     else setPage("inbox");
   }
 
+  const recipientCount = splitAddresses(to).length;
+
   return (
     <form className="compose-page" onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
       <ConfirmDialog
         open={discardOpen}
-        title="Buang draft?"
-        message="Ada perubahan yang belum dikirim. Yakin mau keluar?"
-        confirmLabel="Buang"
+        title="Discard this draft?"
+        message="You have unsent changes. Leave anyway?"
+        confirmLabel="Discard"
+        danger
         onConfirm={() => {
           clearForm();
           setDiscardOpen(false);
@@ -169,21 +158,19 @@ export function Compose() {
       />
 
       <header className="compose-header">
-        <button className="icon-button" type="button" onClick={requestClose} aria-label="Tutup penulisan">
+        <button className="icon-button" type="button" onClick={requestClose} aria-label="Close composer">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="m14 6-6 6 6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </button>
-        <div className="compose-title">
-          <h2>Pesan baru</h2>
-        </div>
+        <h2 className="compose-title">New message</h2>
         <div className="compose-header-actions">
           <button className="button button-secondary" type="button" onClick={requestClose}>
-            Batal
+            Cancel
           </button>
           <button className="button button-primary" type="submit" disabled={sending || !to.trim()}>
             {sending && <span className="spinner" aria-hidden="true" />}
-            {sending ? "Mengirim…" : "Kirim"}
+            {sending ? "Sending…" : recipientCount > 1 ? `Send to ${recipientCount}` : "Send"}
           </button>
         </div>
       </header>
@@ -196,27 +183,27 @@ export function Compose() {
 
       <div className="compose-fields">
         <div className="field-group">
-          <label htmlFor="sender-local" className="field-label">
-            Dari
+          <label className="field-label" htmlFor="sender-local">
+            From
           </label>
           <SenderPicker domains={domains} value={fromAddr} onChange={setFromAddr} idPrefix="sender" />
           <p className="field-hint">
-            Bebas memilih nama apa pun pada domain yang terdaftar
-            {domains.length > 0 ? ` (${domains.join(", ")})` : ""}. Alamat ini juga dipakai untuk balasan.
+            Any local part on a registered domain works
+            {domains.length > 0 ? ` (${domains.join(", ")})` : ""}. Replies use the same address unless you change it.
           </p>
         </div>
 
         <div className="field-group">
           <div className="recipient-row">
             <label htmlFor="to" className="recipient-label">
-              Ke <span className="required" aria-hidden="true">*</span>
+              To <span className="required" aria-hidden="true">*</span>
             </label>
             <input
               id="to"
               ref={toRef}
               type="text"
               className="field-input"
-              placeholder="penerima@example.com"
+              placeholder="someone@example.com"
               value={to}
               onChange={(e) => setTo(e.target.value)}
               autoComplete="email"
@@ -243,14 +230,16 @@ export function Compose() {
             </button>
           </div>
           <p id="to-hint" className="field-hint">
-            Pisahkan beberapa alamat dengan koma.
+            Separate multiple addresses with a comma.
           </p>
         </div>
 
         {showCc && (
           <div className="field-group" id="cc-field">
             <div className="recipient-row">
-              <label htmlFor="cc" className="recipient-label">Cc</label>
+              <label htmlFor="cc" className="recipient-label">
+                Cc
+              </label>
               <input
                 id="cc"
                 type="text"
@@ -267,7 +256,9 @@ export function Compose() {
         {showBcc && (
           <div className="field-group" id="bcc-field">
             <div className="recipient-row">
-              <label htmlFor="bcc" className="recipient-label">Bcc</label>
+              <label htmlFor="bcc" className="recipient-label">
+                Bcc
+              </label>
               <input
                 id="bcc"
                 type="text"
@@ -282,23 +273,27 @@ export function Compose() {
         )}
 
         <div className="field-group">
-          <label htmlFor="subject" className="field-label">Subjek</label>
+          <label htmlFor="subject" className="field-label">
+            Subject
+          </label>
           <input
             id="subject"
             type="text"
             className="field-input"
-            placeholder="Subjek"
+            placeholder="Subject"
             value={subject}
             onChange={(e) => setSubject(e.target.value)}
           />
         </div>
 
         <div className="field-group">
-          <label htmlFor="body" className="field-label">Isi pesan</label>
+          <label htmlFor="body" className="field-label">
+            Message
+          </label>
           <textarea
             id="body"
             className="field-textarea"
-            placeholder="Tulis pesanmu…"
+            placeholder="Write your message…"
             value={text}
             onChange={(e) => setText(e.target.value)}
             rows={12}
@@ -310,22 +305,24 @@ export function Compose() {
             aria-expanded={showHtml}
             aria-controls="html-body"
           >
-            {showHtml ? "Sembunyikan HTML" : "Tambah versi HTML (opsional)"}
+            {showHtml ? "Hide HTML part" : "Add an HTML part (optional)"}
           </button>
         </div>
 
         {showHtml && (
           <div className="field-group">
-            <label htmlFor="html-body" className="field-label">HTML (opsional)</label>
+            <label htmlFor="html-body" className="field-label">
+              HTML
+            </label>
             <textarea
               id="html-body"
               className="field-textarea"
-              placeholder="<p>Isi HTML…</p>"
+              placeholder="<p>HTML body…</p>"
               value={html}
               onChange={(e) => setHtml(e.target.value)}
               rows={8}
             />
-            <p className="field-hint">Kalau diisi, ini yang dipakai klien email sebagai tampilan utama.</p>
+            <p className="field-hint">When present, mail clients render this instead of the plain-text body.</p>
           </div>
         )}
       </div>

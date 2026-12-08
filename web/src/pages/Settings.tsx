@@ -1,22 +1,25 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useApp } from "../App.js";
-import { adminSetupMailbox, checkServerHealth } from "../lib/api.js";
+import { adminSetupMailbox, checkServerHealth, fetchIdentity } from "../lib/api.js";
 import { ConfirmDialog } from "../components/ConfirmDialog.js";
+import { SenderPicker } from "../components/SenderPicker.js";
+import { defaultSender } from "../lib/sender.js";
 
 interface SettingsProps {
   onSubmit?: (page: "inbox") => void;
 }
 
 /**
- * Settings & Connection view.
- * The API key is stored only in the browser's localStorage and sent only
- * as `Authorization: Bearer <key>` to the configured API base URL.
+ * Settings & connection view.
+ * The API key lives only in this browser's localStorage and is sent only as
+ * `Authorization: Bearer …` to the configured API base URL.
  */
 export function Settings({ onSubmit }: SettingsProps) {
   const { mailbox, setMailbox, setPage, toast, theme, setTheme } = useApp();
   const [baseUrl, setBaseUrl] = useState(mailbox?.baseUrl ?? (typeof window !== "undefined" ? window.location.origin : ""));
   const [apiKey, setApiKey] = useState(mailbox?.apiKey ?? "");
   const [fromAddr, setFromAddr] = useState(mailbox?.fromAddr ?? "");
+  const [domains, setDomains] = useState<string[]>([]);
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<"ok" | "fail" | null>(null);
@@ -31,13 +34,32 @@ export function Settings({ onSubmit }: SettingsProps) {
   const [settingUp, setSettingUp] = useState(false);
   const [setupError, setSetupError] = useState<string | null>(null);
 
+  /* Discover the domains this key may send from, so the picker is honest. */
+  useEffect(() => {
+    if (!mailbox?.apiKey) {
+      setDomains([]);
+      return;
+    }
+    let alive = true;
+    void fetchIdentity(mailbox)
+      .then((identity) => {
+        if (!alive) return;
+        setDomains(identity.domains ?? []);
+        setFromAddr((current) => defaultSender(current, identity.domains ?? []));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [mailbox]);
+
   async function handleAdminSetup(event: React.FormEvent) {
     event.preventDefault();
     const cleanUrl = baseUrl.trim().replace(/\/+$/, "");
     const token = adminToken.trim();
     const domain = setupDomain.trim().toLowerCase();
     if (!cleanUrl || !token || !domain) {
-      setSetupError("Base URL, admin token dan domain wajib diisi.");
+      setSetupError("Base URL, admin token and domain are all required.");
       return;
     }
 
@@ -52,18 +74,18 @@ export function Settings({ onSubmit }: SettingsProps) {
       setAdminToken("");
       toast({
         type: "success",
-        title: "Mailbox siap",
-        message: `Tenant untuk ${result.domain} dibuat dan API key tersimpan di browser ini.`,
+        title: "Mailbox ready",
+        message: `A tenant for ${result.domain} was created and the API key is stored in this browser.`,
       });
       setPage("inbox");
     } catch (e: unknown) {
       const err = e as { status?: number; message?: string; code?: string };
       const message =
         err?.status === 401
-          ? "Admin token ditolak. Cek ADMIN_BOOTSTRAP_TOKEN di server."
-          : err?.message || err?.code || "Setup gagal.";
+          ? "Admin token rejected. Check ADMIN_BOOTSTRAP_TOKEN on the server."
+          : err?.message || err?.code || "Setup failed.";
       setSetupError(message);
-      toast({ type: "error", title: "Setup gagal", message });
+      toast({ type: "error", title: "Setup failed", message });
     } finally {
       setSettingUp(false);
     }
@@ -76,11 +98,11 @@ export function Settings({ onSubmit }: SettingsProps) {
     try {
       const ok = await checkServerHealth(baseUrl.trim());
       setTestResult(ok ? "ok" : "fail");
-      if (ok) {
-        toast({ type: "success", title: "Server reachable", message: "API server responded successfully." });
-      } else {
-        toast({ type: "error", title: "Server unreachable", message: "Could not reach /healthz endpoint on this host." });
-      }
+      toast(
+        ok
+          ? { type: "success", title: "Server reachable", message: "The API answered successfully." }
+          : { type: "error", title: "Server unreachable", message: "Could not reach /healthz on this host." }
+      );
     } catch (e: unknown) {
       setTestResult("fail");
       toast({ type: "error", title: "Test failed", message: e instanceof Error ? e.message : "Network error" });
@@ -93,41 +115,35 @@ export function Settings({ onSubmit }: SettingsProps) {
     event.preventDefault();
     const cleanUrl = baseUrl.trim().replace(/\/+$/, "");
     const cleanKey = apiKey.trim();
-    const cleanFrom = fromAddr.trim();
-
     if (!cleanUrl || !cleanKey) {
-      toast({ type: "error", title: "Required fields", message: "Base URL and API Key are required." });
+      toast({ type: "error", title: "Missing fields", message: "Base URL and API key are both required." });
       return;
     }
 
     setMailbox({
       baseUrl: cleanUrl,
       apiKey: cleanKey,
-      fromAddr: cleanFrom,
+      fromAddr: fromAddr.trim() || defaultSender("", domains),
     });
+    toast({ type: "success", title: "Settings saved", message: "Connected to your mailbox." });
 
-    toast({ type: "success", title: "Settings saved", message: "Connected to mailbox." });
-
-    if (onSubmit) {
-      onSubmit("inbox");
-    } else {
-      setPage("inbox");
-    }
+    if (onSubmit) onSubmit("inbox");
+    else setPage("inbox");
   }
 
   function handleDisconnect() {
     setMailbox(null);
     setApiKey("");
     setDisconnectOpen(false);
-    toast({ type: "info", title: "Disconnected", message: "Mailbox connection cleared from this browser." });
+    toast({ type: "info", title: "Disconnected", message: "Credentials were removed from this browser." });
   }
 
   return (
     <div className="settings-page">
       <ConfirmDialog
         open={disconnectOpen}
-        title="Disconnect mailbox?"
-        message="Your credentials will be removed from this browser. You can reconnect at any time."
+        title="Disconnect this mailbox?"
+        message="Your credentials are removed from this browser. You can reconnect at any time."
         confirmLabel="Disconnect"
         danger
         onConfirm={handleDisconnect}
@@ -136,10 +152,10 @@ export function Settings({ onSubmit }: SettingsProps) {
 
       <div className="settings-container">
         <header className="settings-header">
-          <p className="eyebrow">KONFIGURASI</p>
-          <h2>Pengaturan Mailbox</h2>
+          <p className="eyebrow">Configuration</p>
+          <h2>Mailbox settings</h2>
           <p className="settings-desc">
-            Hubungkan ke server remail milikmu. Kredensial disimpan hanya di browser ini.
+            Connect to your remail server. Credentials never leave this browser.
           </p>
         </header>
 
@@ -148,9 +164,9 @@ export function Settings({ onSubmit }: SettingsProps) {
             <div className="settings-card-body">
               <div className="setup-head">
                 <div>
-                  <h3 className="setup-title">Belum punya API key?</h3>
+                  <h3 className="setup-title">No API key yet?</h3>
                   <p className="field-hint">
-                    Masukkan admin token server sekali untuk membuat tenant, domain, dan API key otomatis.
+                    Paste the server admin token once to create the tenant, register a domain and mint an API key.
                   </p>
                 </div>
                 <button
@@ -159,7 +175,7 @@ export function Settings({ onSubmit }: SettingsProps) {
                   onClick={() => setShowAdminSetup((value) => !value)}
                   aria-expanded={showAdminSetup}
                 >
-                  {showAdminSetup ? "Tutup" : "Buat sekarang"}
+                  {showAdminSetup ? "Close" : "Set up now"}
                 </button>
               </div>
 
@@ -175,14 +191,14 @@ export function Settings({ onSubmit }: SettingsProps) {
                       className="field-input mono"
                       value={adminToken}
                       onChange={(event) => setAdminToken(event.target.value)}
-                      placeholder="ADMIN_BOOTSTRAP_TOKEN dari .env server"
+                      placeholder="ADMIN_BOOTSTRAP_TOKEN from the server .env"
                       autoComplete="off"
                       required
                     />
                   </div>
                   <div className="field-group">
                     <label htmlFor="setup-domain" className="field-label">
-                      Domain email <span className="required" aria-hidden="true">*</span>
+                      Email domain <span className="required" aria-hidden="true">*</span>
                     </label>
                     <input
                       id="setup-domain"
@@ -194,12 +210,12 @@ export function Settings({ onSubmit }: SettingsProps) {
                       required
                     />
                     <p className="field-hint">
-                      Harus domain yang sudah diarahkan ke Cloudflare Email Routing + worker.
+                      The domain must already point at Cloudflare Email Routing with the worker route.
                     </p>
                   </div>
                   <div className="field-group">
                     <label htmlFor="setup-address" className="field-label">
-                      Alamat pengirim default
+                      Default sender address
                     </label>
                     <input
                       id="setup-address"
@@ -207,12 +223,12 @@ export function Settings({ onSubmit }: SettingsProps) {
                       className="field-input mono"
                       value={setupAddress}
                       onChange={(event) => setSetupAddress(event.target.value)}
-                      placeholder={`me@${setupDomain || "domainmu.id"}`}
+                      placeholder={`me@${setupDomain || "yourdomain.com"}`}
                     />
                   </div>
                   <div className="field-group">
                     <label htmlFor="setup-name" className="field-label">
-                      Nama tenant
+                      Tenant name
                     </label>
                     <input
                       id="setup-name"
@@ -220,7 +236,7 @@ export function Settings({ onSubmit }: SettingsProps) {
                       className="field-input"
                       value={setupName}
                       onChange={(event) => setSetupName(event.target.value)}
-                      placeholder="Mailbox pribadi"
+                      placeholder="Personal mailbox"
                     />
                   </div>
 
@@ -233,19 +249,19 @@ export function Settings({ onSubmit }: SettingsProps) {
                   <div className="setup-actions">
                     <button type="submit" className="button button-primary" disabled={settingUp}>
                       {settingUp && <span className="spinner" aria-hidden="true" />}
-                      {settingUp ? "Menyiapkan…" : "Buat tenant & API key"}
+                      {settingUp ? "Setting up…" : "Create tenant & API key"}
                     </button>
                     <span className="field-hint">
-                      API key hasil generate hanya ditampilkan sekali, lalu langsung disimpan di browser ini.
+                      The generated key is shown once and then stored in this browser.
                     </span>
                   </div>
                 </form>
               )}
 
               <p className="field-hint setup-admin-link">
-                Sudah punya akun admin (email + password)?{" "}
+                Already have an admin account (email + password)?{" "}
                 <button type="button" className="toggle-link" onClick={() => setPage("admin")}>
-                  Masuk ke panel admin
+                  Sign in to the admin panel
                 </button>
               </p>
             </div>
@@ -256,7 +272,7 @@ export function Settings({ onSubmit }: SettingsProps) {
           <div className="settings-card-body">
             <div className="field-group">
               <label htmlFor="base-url" className="field-label">
-                API Base URL <span className="required" aria-hidden="true">*</span>
+                API base URL <span className="required" aria-hidden="true">*</span>
               </label>
               <div className="input-with-button">
                 <input
@@ -268,7 +284,7 @@ export function Settings({ onSubmit }: SettingsProps) {
                     setBaseUrl(e.target.value);
                     setTestResult(null);
                   }}
-                  placeholder="https://remail.farzani.my.id"
+                  placeholder="https://remail.example.com"
                   required
                 />
                 <button
@@ -280,20 +296,14 @@ export function Settings({ onSubmit }: SettingsProps) {
                   {testing ? "Testing…" : "Test"}
                 </button>
               </div>
-              <p className="field-hint">
-                Full origin of your remail API, including protocol. No trailing slash.
-              </p>
-              {testResult === "ok" && (
-                <p className="field-hint text-success">Server endpoint verified.</p>
-              )}
-              {testResult === "fail" && (
-                <p className="field-hint text-danger">Unable to reach /healthz on this host.</p>
-              )}
+              <p className="field-hint">Full origin of your remail API, including the protocol and no trailing slash.</p>
+              {testResult === "ok" && <p className="field-hint text-success">Server endpoint verified.</p>}
+              {testResult === "fail" && <p className="field-hint text-danger">Unable to reach /healthz on this host.</p>}
             </div>
 
             <div className="field-group">
               <label htmlFor="api-key" className="field-label">
-                API Key <span className="required" aria-hidden="true">*</span>
+                API key <span className="required" aria-hidden="true">*</span>
               </label>
               <div className="input-with-button">
                 <input
@@ -302,7 +312,7 @@ export function Settings({ onSubmit }: SettingsProps) {
                   className="field-input mono"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder="ek_..."
+                  placeholder="ek_…"
                   autoComplete="off"
                   required
                 />
@@ -326,25 +336,29 @@ export function Settings({ onSubmit }: SettingsProps) {
                   )}
                 </button>
               </div>
-              <p className="field-hint">
-                Admin or tenant key. Used for authenticating all inbound & outbound API requests.
-              </p>
+              <p className="field-hint">Tenant key used to authenticate every API request from this browser.</p>
             </div>
 
             <div className="field-group">
-              <label htmlFor="from-addr" className="field-label">
-                Default Sender Address <span className="field-optional">optional</span>
+              <label className="field-label" htmlFor="from-addr">
+                Default sender <span className="field-optional">optional</span>
               </label>
-              <input
-                id="from-addr"
-                type="email"
-                className="field-input mono"
-                value={fromAddr}
-                onChange={(e) => setFromAddr(e.target.value)}
-                placeholder="me@farzani.my.id"
-              />
+              {domains.length > 0 ? (
+                <SenderPicker domains={domains} value={fromAddr || defaultSender("", domains)} onChange={setFromAddr} idPrefix="settings-sender" />
+              ) : (
+                <input
+                  id="from-addr"
+                  type="email"
+                  className="field-input mono"
+                  value={fromAddr}
+                  onChange={(e) => setFromAddr(e.target.value)}
+                  placeholder="me@example.com"
+                />
+              )}
               <p className="field-hint">
-                Default email used when composing new messages or replies.
+                {domains.length > 0
+                  ? `Any local part on ${domains.join(", ")} works. The composer starts from this address.`
+                  : "Pre-filled for new messages and replies. Connect once to list your domains."}
               </p>
             </div>
 
@@ -356,9 +370,10 @@ export function Settings({ onSubmit }: SettingsProps) {
                     key={t}
                     type="button"
                     className={`segment-btn${theme === t ? " active" : ""}`}
+                    aria-pressed={theme === t}
                     onClick={() => setTheme(t)}
                   >
-                    {t.charAt(0).toUpperCase() + t.slice(1)}
+                    {t === "system" ? "Auto" : t.charAt(0).toUpperCase() + t.slice(1)}
                   </button>
                 ))}
               </div>
@@ -367,21 +382,13 @@ export function Settings({ onSubmit }: SettingsProps) {
 
           <div className="settings-card-footer">
             {mailbox && (
-              <button
-                type="button"
-                className="button button-danger"
-                onClick={() => setDisconnectOpen(true)}
-              >
+              <button type="button" className="button button-danger" onClick={() => setDisconnectOpen(true)}>
                 Disconnect
               </button>
             )}
             <div className="footer-actions-right">
-              <button
-                type="submit"
-                className="button button-primary"
-                disabled={!baseUrl.trim() || !apiKey.trim()}
-              >
-                Save & Connect
+              <button type="submit" className="button button-primary" disabled={!baseUrl.trim() || !apiKey.trim()}>
+                Save &amp; connect
               </button>
             </div>
           </div>
@@ -390,29 +397,36 @@ export function Settings({ onSubmit }: SettingsProps) {
         <section className="settings-section info-card">
           <h3>About remail</h3>
           <p>
-            Minimal, zero-slop personal mail client built for high performance, keyboard ergonomics,
-            and complete privacy. No third-party analytics, no tracking pixels, direct server connection.
+            A minimal, zero-slop personal mail client: fast, keyboard-first and fully private. No third-party
+            analytics, no tracking pixels, one direct connection to your own server.
           </p>
           <div className="shortcuts-list">
-            <h4>Keyboard Shortcuts</h4>
+            <h4>Keyboard shortcuts</h4>
             <div className="shortcut-row">
-              <span className="shortcut-desc">Compose new message</span>
+              <span className="shortcut-desc">Compose a new message</span>
               <kbd className="shortcut-key">C</kbd>
             </div>
             <div className="shortcut-row">
               <span className="shortcut-desc">Go to Inbox</span>
-              <kbd className="shortcut-key">I</kbd>
+              <kbd className="shortcut-key">G</kbd>
             </div>
             <div className="shortcut-row">
-              <span className="shortcut-desc">Go to Sent</span>
-              <kbd className="shortcut-key">S</kbd>
+              <span className="shortcut-desc">Search / focus the search field</span>
+              <kbd className="shortcut-key">/</kbd>
             </div>
             <div className="shortcut-row">
-              <span className="shortcut-desc">Close reader or dialog</span>
-              <kbd className="shortcut-key">Esc</kbd>
+              <span className="shortcut-desc">Move through the list</span>
+              <span className="shortcut-group">
+                <kbd className="shortcut-key">J</kbd>
+                <kbd className="shortcut-key">K</kbd>
+              </span>
             </div>
             <div className="shortcut-row">
-              <span className="shortcut-desc">Send message / reply</span>
+              <span className="shortcut-desc">Reload the current list</span>
+              <kbd className="shortcut-key">R</kbd>
+            </div>
+            <div className="shortcut-row">
+              <span className="shortcut-desc">Send a message or reply</span>
               <span className="shortcut-group">
                 <kbd className="shortcut-key">⌘</kbd> + <kbd className="shortcut-key">Enter</kbd>
               </span>

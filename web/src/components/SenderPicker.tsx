@@ -34,11 +34,11 @@ export function SenderPicker({ domains, value, onChange, compact, disabled, idPr
         className="field-input sender-picker-local"
         type="text"
         value={local}
-        placeholder="nama"
+        placeholder="name"
         autoComplete="off"
         spellCheck={false}
         disabled={disabled}
-        aria-label="Nama alamat pengirim"
+        aria-label="Sender name"
         onChange={(event) => emit(event.target.value, domain || options[0] || "")}
       />
       <span className="sender-picker-at" aria-hidden="true">
@@ -50,7 +50,7 @@ export function SenderPicker({ domains, value, onChange, compact, disabled, idPr
           className="field-input sender-picker-domain"
           value={domain || options[0]}
           disabled={disabled}
-          aria-label="Domain alamat pengirim"
+          aria-label="Sender domain"
           onChange={(event) => emit(local, event.target.value)}
         >
           {options.map((option) => (
@@ -67,7 +67,7 @@ export function SenderPicker({ domains, value, onChange, compact, disabled, idPr
           value={domain}
           placeholder="domain.com"
           disabled={disabled}
-          aria-label="Domain alamat pengirim"
+          aria-label="Sender domain"
           onChange={(event) => emit(local, event.target.value)}
         />
       )}

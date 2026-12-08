@@ -63,10 +63,27 @@ const THEMES: Array<{ id: Theme; label: string }> = [
   { id: "system", label: "Auto" },
 ];
 
-const NAV: Array<{ page: Page; label: string; shortcut?: string }> = [
+const NAV: Array<{ page: Page; label: string }> = [
   { page: "inbox", label: "Inbox" },
   { page: "sent", label: "Sent" },
 ];
+
+const MOBILE_NAV: Array<{ page: Page; label: string }> = [
+  { page: "inbox", label: "Inbox" },
+  { page: "sent", label: "Sent" },
+  { page: "compose", label: "Compose" },
+  { page: "settings", label: "Settings" },
+];
+
+const PAGE_TITLES: Record<string, string> = {
+  inbox: "Inbox",
+  sent: "Sent",
+  compose: "New message",
+  settings: "Settings",
+  admin: "Admin",
+  read: "Message",
+  "sent-detail": "Sent message",
+};
 
 function InboxIcon() {
   return (
@@ -98,7 +115,6 @@ function SettingsIcon() {
     </svg>
   );
 }
-
 function AdminIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -114,8 +130,6 @@ const NAV_ICONS: Record<string, ReactNode> = {
   compose: <ComposeIcon />,
   settings: <SettingsIcon />,
   admin: <AdminIcon />,
-  read: <InboxIcon />,
-  "sent-detail": <SentIcon />,
 };
 
 /** Migrates a config written by an earlier build (single JSON blob). */
@@ -212,7 +226,6 @@ export function App() {
     const restored = loadMailbox() ?? readLegacyMailbox();
     if (restored) {
       setMailboxState(restored);
-      // Fold the legacy key into the canonical storage keys.
       saveMailbox(restored);
       try {
         localStorage.removeItem("mailbox");
@@ -310,11 +323,11 @@ export function App() {
   }, [page]);
 
   const host = useMemo(() => {
-    if (!mailbox?.baseUrl) return "not connected";
+    if (!mailbox?.baseUrl) return "";
     try {
       return new URL(mailbox.baseUrl).host;
     } catch {
-      return mailbox.baseUrl;
+      return mailbox.baseUrl.replace(/^https?:\/\//, "");
     }
   }, [mailbox?.baseUrl]);
 
@@ -361,8 +374,7 @@ export function App() {
     ]
   );
 
-  const healthLabel =
-    health === "online" ? "Connected" : health === "offline" ? "Offline" : "Checking...";
+  const healthLabel = health === "online" ? "Connected" : health === "offline" ? "Offline" : "Checking…";
 
   const renderPage = () => {
     switch (page) {
@@ -388,8 +400,7 @@ export function App() {
     }
   };
 
-  /* First run: no credentials yet — go straight to the connect form, unless
-   * the operator opened the admin (login / provisioning) screen. */
+  /* First run: no credentials yet — the connect form owns the viewport. */
   if (!mailbox) {
     return (
       <AppContext.Provider value={ctx}>
@@ -411,9 +422,15 @@ export function App() {
     );
   }
 
+  const isReader = page === "read" || page === "sent-detail";
+
   return (
     <AppContext.Provider value={ctx}>
       <div className="app-shell">
+        <a className="skip-link" href="#mail-main">
+          Skip to content
+        </a>
+
         <aside id="app-sidebar" className={`sidebar${sidebarOpen ? " open" : ""}`} aria-label="Mailbox navigation">
           <div className="brand">
             <svg className="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -451,14 +468,9 @@ export function App() {
                   </span>
                   <span>{item.label}</span>
                   {item.page === "inbox" && unreadCount > 0 && (
-                    <span className="nav-badge" aria-label={`${unreadCount} belum dibaca`}>
+                    <span className="nav-badge" aria-label={`${unreadCount} unread`}>
                       {unreadCount}
                     </span>
-                  )}
-                  {item.shortcut && (
-                    <kbd className="nav-key" aria-hidden="true">
-                      {item.shortcut}
-                    </kbd>
                   )}
                 </button>
               );
@@ -488,7 +500,7 @@ export function App() {
           </nav>
 
           <div className="sidebar-footer">
-            <div className="segmented-control" role="group" aria-label="Color theme">
+            <div className="segmented-control" role="group" aria-label="Colour theme">
               {THEMES.map((option) => (
                 <button
                   key={option.id}
@@ -509,57 +521,61 @@ export function App() {
         </aside>
 
         {sidebarOpen && (
-                  <button
-                    className="sidebar-scrim"
-                    type="button"
-                    aria-label="Close navigation"
-                    onClick={() => setSidebarOpen(false)}
-                  />
-                )}
+          <button
+            className="sidebar-scrim"
+            type="button"
+            aria-label="Close navigation"
+            onClick={() => setSidebarOpen(false)}
+          />
+        )}
 
-                {page !== "read" && page !== "sent-detail" && (
-                  <header className="mobile-topbar">
-                    <button
-                      ref={hamburgerRef}
-                      className="icon-button"
-                      type="button"
-                      aria-label="Open navigation"
-                      aria-expanded={sidebarOpen}
-                      aria-controls="app-sidebar"
-                      onClick={() => {
-                        shouldRestoreFocus.current = true;
-                        setSidebarOpen(true);
-                      }}
-                    >
-                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                        <path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                      </svg>
-                    </button>
-                    <span className="mobile-title">{activeNav === "inbox" ? "Inbox" : activeNav === "sent" ? "Sent" : activeNav === "compose" ? "Compose" : activeNav === "admin" ? "Admin" : "Settings"}</span>
-                    <button className="icon-button" type="button" aria-label="Compose message" onClick={() => setPage("compose")}>
-                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                        <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                      </svg>
-                    </button>
-                  </header>
-                )}
-
-                <main className={`main-content${page === "read" || page === "sent-detail" ? " main-content--reader" : ""}`}>{renderPage()}</main>
-
-        <nav className="mobile-nav" aria-label="Primary">
-          {(["inbox", "sent", "compose", "settings"] as const).map((item) => (
+        {!isReader && (
+          <header className="mobile-topbar">
             <button
-              key={item}
+              ref={hamburgerRef}
+              className="icon-button"
               type="button"
-              className={`mobile-nav-item${activeNav === item ? " active" : ""}`}
-              aria-current={activeNav === item ? "page" : undefined}
-              onClick={() => setPage(item)}
+              aria-label="Open navigation"
+              aria-expanded={sidebarOpen}
+              aria-controls="app-sidebar"
+              onClick={() => {
+                shouldRestoreFocus.current = true;
+                setSidebarOpen(true);
+              }}
             >
-              {NAV_ICONS[item]}
-              <span>{item === "inbox" ? "Inbox" : item === "sent" ? "Sent" : item === "compose" ? "Write" : "Settings"}</span>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              </svg>
             </button>
-          ))}
-        </nav>
+            <span className="mobile-title">{PAGE_TITLES[activeNav] ?? "remail"}</span>
+            <button className="icon-button" type="button" aria-label="Compose message" onClick={() => setPage("compose")}>
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              </svg>
+            </button>
+          </header>
+        )}
+
+        <main id="mail-main" className={`main-content${isReader ? " main-content--reader" : ""}`}>
+          {renderPage()}
+        </main>
+
+        {!isReader && (
+          <nav className="mobile-nav" aria-label="Primary">
+            {MOBILE_NAV.map((item) => (
+              <button
+                key={item.page}
+                type="button"
+                className={`mobile-nav-item${activeNav === item.page ? " active" : ""}`}
+                aria-current={activeNav === item.page ? "page" : undefined}
+                onClick={() => setPage(item.page)}
+              >
+                {NAV_ICONS[item.page]}
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </nav>
+        )}
 
         <Toasts toasts={toasts} onDismiss={dismissToast} />
       </div>

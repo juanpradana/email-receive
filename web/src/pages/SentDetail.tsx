@@ -2,8 +2,7 @@ import { useEffect, useState } from "react";
 import { useApp } from "../App.js";
 import { getOutboundDetail, retryOutbound } from "../lib/api.js";
 import type { OutboundDetail } from "../lib/types.js";
-import { formatFullDate, formatAddressList, formatBytes, initials } from "../lib/format.js";
-import { ConfirmDialog } from "../components/ConfirmDialog.js";
+import { formatFullDate, formatAddressList, initials } from "../lib/format.js";
 import { copyToClipboard } from "../lib/download.js";
 
 export function SentDetail({ outboundId }: { outboundId: string }) {
@@ -21,10 +20,10 @@ export function SentDetail({ outboundId }: { outboundId: string }) {
     setRetrying(true);
     try {
       await retryOutbound(mailbox, detail.id);
-      toast({ type: "success", title: "Dikirim ulang", message: "Pesan masuk antrean pengiriman lagi." });
+      toast({ type: "success", title: "Queued again", message: "The message is back in the delivery queue." });
       setReloadTrigger((value) => value + 1);
     } catch (e: unknown) {
-      toast({ type: "error", title: "Gagal mengirim ulang", message: e instanceof Error ? e.message : "Error" });
+      toast({ type: "error", title: "Retry failed", message: e instanceof Error ? e.message : "Unexpected error" });
     } finally {
       setRetrying(false);
     }
@@ -41,42 +40,84 @@ export function SentDetail({ outboundId }: { outboundId: string }) {
         const data = await getOutboundDetail(m, outboundId);
         if (!cancelled) setDetail(data);
       } catch (e: unknown) {
-        if (!cancelled) setError(e instanceof Error ? e.message : "Tidak dapat memuat detail pesan.");
+        if (!cancelled) setError(e instanceof Error ? e.message : "Could not load this message.");
       } finally {
         if (!cancelled) setLoading(false);
       }
     }
 
     void load(mailbox);
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [mailbox, outboundId, reloadTrigger]);
 
   async function copyMessageId() {
     if (!detail?.messageId) return;
     const ok = await copyToClipboard(detail.messageId);
-    toast({ type: ok ? "success" : "error", title: ok ? "Copied" : "Copy failed", message: ok ? "Message-ID copied to clipboard" : "Could not copy to clipboard." });
+    toast({
+      type: ok ? "success" : "error",
+      title: ok ? "Copied" : "Copy failed",
+      message: ok ? "Message-ID copied to the clipboard." : "Clipboard is not available.",
+    });
   }
 
   async function copyRecipients() {
     if (!detail) return;
     const all = [...detail.to, ...detail.cc, ...detail.bcc].join(", ");
     const ok = await copyToClipboard(all);
-    toast({ type: ok ? "success" : "error", title: ok ? "Copied" : "Copy failed", message: ok ? "All recipients copied" : "Could not copy." });
+    toast({
+      type: ok ? "success" : "error",
+      title: ok ? "Copied" : "Copy failed",
+      message: ok ? "All recipients copied." : "Clipboard is not available.",
+    });
   }
 
   async function copyJson() {
     if (!detail) return;
     const ok = await copyToClipboard(JSON.stringify(detail, null, 2));
-    toast({ type: ok ? "success" : "error", title: ok ? "Copied" : "Copy failed", message: ok ? "Full detail JSON copied" : "Could not copy." });
+    toast({
+      type: ok ? "success" : "error",
+      title: ok ? "Copied" : "Copy failed",
+      message: ok ? "Full detail JSON copied." : "Clipboard is not available.",
+    });
   }
 
   if (loading) {
-    return <section className="reader-pane" aria-label="Sent detail"><div className="detail-skeleton"><span className="skeleton skeleton-line short"/><span className="skeleton skeleton-line"/><span className="skeleton skeleton-line long"/></div></section>;
+    return (
+      <section className="reader-pane" aria-label="Loading sent message" aria-busy="true">
+        <div className="detail-skeleton">
+          <span className="skeleton skeleton-line short" />
+          <span className="skeleton skeleton-line" />
+          <span className="skeleton skeleton-line long" />
+        </div>
+      </section>
+    );
   }
 
-  if (error) return <section className="reader-pane" aria-label="Sent detail"><div className="empty-state"><h3>Gagal memuat</h3><p>{error}</p><button className="button button-primary" type="button" onClick={() => setReloadTrigger((n) => n + 1)}>Retry</button></div></section>;
+  if (error) {
+    return (
+      <section className="reader-pane" aria-label="Could not load sent message">
+        <div className="empty-state">
+          <h3>Could not load this message</h3>
+          <p>{error}</p>
+          <button className="button button-primary" type="button" onClick={() => setReloadTrigger((n) => n + 1)}>
+            Try again
+          </button>
+        </div>
+      </section>
+    );
+  }
 
-  if (!detail) return <section className="reader-pane" aria-label="Sent detail"><div className="empty-state"><h3>Pesan tidak ditemukan</h3></div></section>;
+  if (!detail) {
+    return (
+      <section className="reader-pane" aria-label="Sent message not found">
+        <div className="empty-state">
+          <h3>Message not found</h3>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="reader-pane" aria-labelledby="detail-subject">
@@ -104,13 +145,25 @@ export function SentDetail({ outboundId }: { outboundId: string }) {
               </svg>
               <span>Copy JSON</span>
             </button>
-            <button className="button button-secondary button-small" type="button" onClick={() => setShowHtml(!showHtml)} title={showHtml ? "Hide HTML preview" : "Show HTML preview"}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M16 18l6-6-6-6M8 6l-6 6 6 6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              <span>{showHtml ? "Hide HTML" : "Show HTML"}</span>
-            </button>
-            <button className="button button-secondary button-small" type="button" onClick={() => setShowRaw(!showRaw)} title={showRaw ? "Hide raw JSON" : "View raw JSON"}>
+            {detail.html && (
+              <button
+                className="button button-secondary button-small"
+                type="button"
+                onClick={() => setShowHtml(!showHtml)}
+                title={showHtml ? "Hide HTML preview" : "Show HTML preview"}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M16 18l6-6-6-6M8 6l-6 6 6 6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <span>{showHtml ? "Hide HTML" : "Show HTML"}</span>
+              </button>
+            )}
+            <button
+              className="button button-secondary button-small"
+              type="button"
+              onClick={() => setShowRaw(!showRaw)}
+              title={showRaw ? "Hide raw JSON" : "View raw JSON"}
+            >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M9 4c-2 0-2 2-4 2s-2-2-2-2M9 20c-2 0-2-2-4-2s-2 2-2 2M15 4c2 0 2 2 4 2s2-2 2-2M15 20c2 0 2-2 4-2s2 2 2 2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
@@ -139,20 +192,15 @@ export function SentDetail({ outboundId }: { outboundId: string }) {
           </div>
 
           <div className="detail-chips">
-            <span className={`status-pill status-${detail.status}`}>{detail.status}</span>
+            <span className={`status-pill status-pill--${detail.status}`}>{detail.status}</span>
             {detail.status !== "sent" && (
               <button className="button button-secondary button-small" type="button" onClick={() => void handleRetry()} disabled={retrying}>
-                {retrying ? "Mengirim ulang…" : "Kirim ulang"}
+                {retrying && <span className="spinner" aria-hidden="true" />}
+                {retrying ? "Retrying…" : "Retry sending"}
               </button>
             )}
             {detail.messageId && (
-              <button
-                className="copy-button"
-                type="button"
-                onClick={copyMessageId}
-                aria-label="Copy Message-ID"
-                title="Copy Message-ID"
-              >
+              <button className="copy-button" type="button" onClick={copyMessageId} aria-label="Copy Message-ID" title="Copy Message-ID">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <rect x="9" y="9" width="13" height="13" rx="2" stroke="currentColor" strokeWidth="1.6" />
                   <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -167,11 +215,32 @@ export function SentDetail({ outboundId }: { outboundId: string }) {
       <div className="detail-section">
         <h2 className="section-title">Headers</h2>
         <dl className="header-grid">
-          <dt>To</dt><dd>{formatAddressList(detail.to.map((a) => ({ address: a, name: null })))}</dd>
-          {detail.cc.length > 0 && <><dt>Cc</dt><dd>{formatAddressList(detail.cc.map((a) => ({ address: a, name: null })))}</dd></>}
-          {detail.bcc.length > 0 && <><dt>Bcc</dt><dd>{formatAddressList(detail.bcc.map((a) => ({ address: a, name: null })))}</dd></>}
-          {detail.deliveredAt && <><dt>Delivered</dt><dd>{formatFullDate(detail.deliveredAt)}</dd></>}
-          {detail.messageId && <><dt>Message-ID</dt><dd className="mono header-message-id">{detail.messageId}</dd></>}
+          <dt>To</dt>
+          <dd>{formatAddressList(detail.to.map((a) => ({ address: a, name: null })))}</dd>
+          {detail.cc.length > 0 && (
+            <>
+              <dt>Cc</dt>
+              <dd>{formatAddressList(detail.cc.map((a) => ({ address: a, name: null })))}</dd>
+            </>
+          )}
+          {detail.bcc.length > 0 && (
+            <>
+              <dt>Bcc</dt>
+              <dd>{formatAddressList(detail.bcc.map((a) => ({ address: a, name: null })))}</dd>
+            </>
+          )}
+          {detail.deliveredAt && (
+            <>
+              <dt>Delivered</dt>
+              <dd>{formatFullDate(detail.deliveredAt)}</dd>
+            </>
+          )}
+          {detail.messageId && (
+            <>
+              <dt>Message-ID</dt>
+              <dd className="mono header-message-id">{detail.messageId}</dd>
+            </>
+          )}
         </dl>
       </div>
 
@@ -179,10 +248,22 @@ export function SentDetail({ outboundId }: { outboundId: string }) {
         <div className="detail-section">
           <h2 className="section-title">Delivery</h2>
           <dl className="header-grid">
-            <dt>Status</dt><dd>{detail.delivery.status}</dd>
-            <dt>Attempts</dt><dd>{detail.delivery.attempts}</dd>
-            {detail.delivery.lastError && <><dt>Last error</dt><dd className="text-danger">{detail.delivery.lastError}</dd></>}
-            {detail.delivery.nextAttemptAt && <><dt>Next attempt</dt><dd>{formatFullDate(detail.delivery.nextAttemptAt)}</dd></>}
+            <dt>Status</dt>
+            <dd>{detail.delivery.status}</dd>
+            <dt>Attempts</dt>
+            <dd>{detail.delivery.attempts}</dd>
+            {detail.delivery.lastError && (
+              <>
+                <dt>Last error</dt>
+                <dd className="text-danger">{detail.delivery.lastError}</dd>
+              </>
+            )}
+            {detail.delivery.nextAttemptAt && (
+              <>
+                <dt>Next attempt</dt>
+                <dd>{formatFullDate(detail.delivery.nextAttemptAt)}</dd>
+              </>
+            )}
           </dl>
         </div>
       )}
@@ -195,20 +276,15 @@ export function SentDetail({ outboundId }: { outboundId: string }) {
       {detail.html && showHtml && (
         <div className="detail-section">
           <h2 className="section-title">Body (HTML)</h2>
-          <p className="detail-note">HTML rendered in a sandboxed iframe (no scripts, no external resources).</p>
-          <iframe
-            className="html-preview"
-            sandbox="allow-same-origin"
-            srcDoc={detail.html}
-            title="HTML message preview"
-          />
+          <p className="detail-note">Rendered in a sandboxed iframe — no scripts, no external resources.</p>
+          <iframe className="html-frame" sandbox="allow-same-origin" srcDoc={detail.html} title="HTML message preview" />
         </div>
       )}
 
       {showRaw && (
         <div className="detail-section">
           <h2 className="section-title">Raw JSON</h2>
-          <pre className="detail-body">{JSON.stringify(detail, null, 2)}</pre>
+          <pre className="detail-body mono">{JSON.stringify(detail, null, 2)}</pre>
         </div>
       )}
     </section>

@@ -14,7 +14,7 @@ async function download(mailbox: Mailbox, url: string, filename: string): Promis
 
   const res = await fetch(url, { headers });
   if (!res.ok) {
-    throw new ApiError(res.status, "download_failed", `Download gagal (HTTP ${res.status})`);
+    throw new ApiError(res.status, "download_failed", `Download failed (HTTP ${res.status})`);
   }
 
   const blob = await res.blob();

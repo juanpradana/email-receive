@@ -7,10 +7,18 @@ import type { OutboundListItem } from "../lib/types.js";
 const STATUSES = ["all", "pending", "sent", "failed", "bounced"] as const;
 type Status = (typeof STATUSES)[number];
 
+const STATUS_LABEL: Record<Status, string> = {
+  all: "All",
+  pending: "Pending",
+  sent: "Sent",
+  failed: "Failed",
+  bounced: "Bounced",
+};
+
 function previewText(row: OutboundListItem): string {
   if (row.error) return row.error;
   if (row.status === "sent") return "Delivered to recipient";
-  if (row.status === "pending") return "Waiting in delivery queue";
+  if (row.status === "pending") return "Waiting in the delivery queue";
   if (row.status === "bounced") return "Message bounced";
   return "Delivery failed";
 }
@@ -43,7 +51,7 @@ export function Sent() {
         setRows(data);
         hasLoaded.current = true;
       } catch (e: unknown) {
-        if (!cancelled) setError(e instanceof Error ? e.message : "Tidak dapat memuat pesan terkirim.");
+        if (!cancelled) setError(e instanceof Error ? e.message : "Could not load sent messages.");
       } finally {
         if (!cancelled) {
           setLoading(false);
@@ -57,6 +65,15 @@ export function Sent() {
       cancelled = true;
     };
   }, [mailbox, refreshIndex]);
+
+  const counts = useMemo(() => {
+    const base: Record<string, number> = { all: rows.length };
+    for (const status of STATUSES) {
+      if (status === "all") continue;
+      base[status] = rows.filter((row) => row.status === status).length;
+    }
+    return base;
+  }, [rows]);
 
   const visible = useMemo(() => {
     const search = query.trim().toLowerCase();
@@ -90,8 +107,7 @@ export function Sent() {
   useEffect(() => {
     function handler(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
-      const isTyping =
-        target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable;
+      const isTyping = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable;
       if (event.key === "/" && !isTyping) {
         event.preventDefault();
         searchRef.current?.focus();
@@ -128,7 +144,7 @@ export function Sent() {
     return (
       <section className="mail-view" aria-labelledby="sent-title" aria-busy="true">
         <header className="page-header">
-          <div>
+          <div className="page-heading">
             <p className="eyebrow">Your mail</p>
             <h2 id="sent-title" className="page-title">
               Sent
@@ -156,20 +172,18 @@ export function Sent() {
     <section className="mail-view" aria-labelledby="sent-title">
       <header className="page-header">
         <div className="page-heading">
-          <div>
-            <p className="eyebrow">Your mail</p>
-            <h2 id="sent-title" className="page-title">
-              Sent <span className="count">{rows.length}</span>
-            </h2>
-          </div>
+          <p className="eyebrow">Your mail</p>
+          <h2 id="sent-title" className="page-title">
+            Sent <span className="count">{rows.length}</span>
+          </h2>
         </div>
         <div className="heading-actions">
           <button
             className="icon-button"
             type="button"
             onClick={() => setRefreshIndex((v) => v + 1)}
-            aria-label="Refresh sent items"
-            title="Refresh (R)"
+            aria-label="Reload sent messages"
+            title="Reload (R)"
             disabled={refreshing}
           >
             <svg
@@ -180,23 +194,12 @@ export function Sent() {
               fill="none"
               aria-hidden="true"
             >
-              <path
-                d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"
-                stroke="currentColor"
-                strokeWidth="1.7"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
+              <path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
           <button className="button button-primary" type="button" onClick={() => setPage("compose")}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path
-                d="M12 5v14M5 12h14"
-                stroke="currentColor"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-              />
+              <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
             </svg>
             Compose
           </button>
@@ -213,7 +216,7 @@ export function Sent() {
             ref={searchRef}
             type="search"
             aria-label="Search sent messages"
-            placeholder="Search sent"
+            placeholder="Search sent mail"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -228,30 +231,26 @@ export function Sent() {
               aria-label="Clear search"
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path
-                  d="M18 6 6 18M6 6l12 12"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  strokeLinecap="round"
-                />
+                <path d="M18 6 6 18M6 6l12 12" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
               </svg>
             </button>
           )}
         </div>
-        <div className="filter-tabs" role="tablist" aria-label="Status filter">
-          {STATUSES.map((s) => (
+        <div className="filter-tabs" role="tablist" aria-label="Delivery status">
+          {STATUSES.map((status) => (
             <button
-              key={s}
+              key={status}
               type="button"
               role="tab"
-              aria-selected={statusFilter === s}
-              className={statusFilter === s ? "filter-tab active" : "filter-tab"}
+              aria-selected={statusFilter === status}
+              className={statusFilter === status ? "filter-tab active" : "filter-tab"}
               onClick={() => {
-                setStatusFilter(s);
+                setStatusFilter(status);
                 setActiveIndex(-1);
               }}
             >
-              {s === "all" ? "All" : s.charAt(0).toUpperCase() + s.slice(1)}
+              {STATUS_LABEL[status]}
+              <span className="filter-count">{counts[status] ?? 0}</span>
             </button>
           ))}
         </div>
@@ -260,11 +259,7 @@ export function Sent() {
       {error && (
         <div className="alert alert-error" role="alert">
           <span className="flex-1">{error}</span>
-          <button
-            className="button button-secondary button-small"
-            type="button"
-            onClick={() => setRefreshIndex((v) => v + 1)}
-          >
+          <button className="button button-secondary button-small" type="button" onClick={() => setRefreshIndex((v) => v + 1)}>
             Try again
           </button>
         </div>
@@ -275,23 +270,13 @@ export function Sent() {
           <div className="empty-illustration" aria-hidden="true">
             <svg width="56" height="56" viewBox="0 0 32 32" fill="none">
               <rect x="4" y="7" width="24" height="18" rx="4" stroke="currentColor" strokeWidth="1.4" />
-              <path
-                d="m5 10 11 8 11-8"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
+              <path d="m5 10 11 8 11-8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </div>
           <h3>
-            {query
-              ? "No matching messages"
-              : statusFilter !== "all"
-                ? `No ${statusFilter} messages`
-                : "Nothing sent yet"}
+            {query ? "No matching messages" : statusFilter !== "all" ? `No ${STATUS_LABEL[statusFilter].toLowerCase()} messages` : "Nothing sent yet"}
           </h3>
-          <p>{query ? "Try a different search term." : "Your sent messages will appear here."}</p>
+          <p>{query ? "Try a different search term." : "Messages you send from remail appear here."}</p>
           {!query && (
             <button className="button button-secondary" type="button" onClick={() => setPage("compose")}>
               Write a message
@@ -314,13 +299,7 @@ export function Sent() {
                 >
                   <span className="direction-mark outbound" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                      <path
-                        d="M4 12h15m0 0-6-6m6 6-6 6"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
+                      <path d="M4 12h15m0 0-6-6m6 6-6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
                     </svg>
                   </span>
                   <span className="message-copy">
@@ -336,21 +315,8 @@ export function Sent() {
                     </span>
                     <span className="message-preview">{previewText(row)}</span>
                   </span>
-                  <svg
-                    className="message-arrow"
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    aria-hidden="true"
-                  >
-                    <path
-                      d="m9 18 6-6-6-6"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
+                  <svg className="message-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="m9 18 6-6-6-6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 </button>
               </li>
@@ -359,8 +325,7 @@ export function Sent() {
         </ul>
       )}
       <p className="inbox-footnote">
-        Showing {visible.length} of {rows.length} sent messages · <kbd>J</kbd>/<kbd>K</kbd> to move,{" "}
-        <kbd>Enter</kbd> to open
+        Showing {visible.length} of {rows.length} sent messages · <kbd>J</kbd>/<kbd>K</kbd> to move, <kbd>Enter</kbd> to open
       </p>
     </section>
   );

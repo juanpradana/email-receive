@@ -24,6 +24,7 @@ export function Read({ messageId }: { messageId: string }) {
   const [htmlLoading, setHtmlLoading] = useState(false);
   const [htmlError, setHtmlError] = useState<string | null>(null);
   const [showRemoteImages, setShowRemoteImages] = useState(false);
+  const replyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!mailbox) return;
@@ -52,7 +53,7 @@ export function Read({ messageId }: { messageId: string }) {
           }
         }
       } catch (e: unknown) {
-        if (!cancelled) setError(e instanceof Error ? e.message : "Tidak dapat memuat pesan.");
+        if (!cancelled) setError(e instanceof Error ? e.message : "Could not load this message.");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -82,7 +83,7 @@ export function Read({ messageId }: { messageId: string }) {
         setHtmlUrl(objectUrl);
       })
       .catch((e: unknown) => {
-        if (!cancelled) setHtmlError(e instanceof Error ? e.message : "Gagal memuat HTML.");
+        if (!cancelled) setHtmlError(e instanceof Error ? e.message : "Could not load the HTML body.");
       })
       .finally(() => {
         if (!cancelled) setHtmlLoading(false);
@@ -102,11 +103,11 @@ export function Read({ messageId }: { messageId: string }) {
     setDeleting(true);
     try {
       await deleteMessage(mailbox, messageId);
-      toast({ type: "success", title: "Pesan dihapus", message: "Pesan dihapus dari mailbox." });
+      toast({ type: "success", title: "Message deleted", message: "It was removed from this mailbox." });
       closeReader();
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : "Gagal menghapus. Butuh API key scope admin.";
-      toast({ type: "error", title: "Gagal menghapus", message: msg });
+      const msg = e instanceof Error ? e.message : "Delete failed. This needs an admin-scoped API key.";
+      toast({ type: "error", title: "Delete failed", message: msg });
     } finally {
       setDeleting(false);
       setDeleteOpen(false);
@@ -118,8 +119,8 @@ export function Read({ messageId }: { messageId: string }) {
     const ok = await copyToClipboard(detail.messageIdHeader);
     toast({
       type: ok ? "success" : "error",
-      title: ok ? "Tersalin" : "Gagal menyalin",
-      message: ok ? "Message-ID disalin" : "Clipboard tidak tersedia.",
+      title: ok ? "Copied" : "Could not copy",
+      message: ok ? "Message-ID copied to the clipboard." : "Clipboard is not available.",
     });
   }
 
@@ -127,9 +128,9 @@ export function Read({ messageId }: { messageId: string }) {
     if (!mailbox || !detail) return;
     try {
       await downloadRawMessage(mailbox, detail.id, `${detail.id}.eml`);
-      toast({ type: "success", title: "Terunduh", message: "Pesan mentah disimpan sebagai .eml" });
+      toast({ type: "success", title: "Downloaded", message: "Original message saved as .eml" });
     } catch (e) {
-      toast({ type: "error", title: "Gagal mengunduh", message: e instanceof Error ? e.message : "Error" });
+      toast({ type: "error", title: "Download failed", message: e instanceof Error ? e.message : "Unexpected error" });
     }
   }
 
@@ -137,17 +138,22 @@ export function Read({ messageId }: { messageId: string }) {
     if (!mailbox || !detail) return;
     try {
       await downloadAttachment(mailbox, detail.id, attachment.id, attachment.filename);
-      toast({ type: "success", title: "Terunduh", message: attachment.filename });
+      toast({ type: "success", title: "Downloaded", message: attachment.filename });
     } catch (e) {
-      toast({ type: "error", title: "Gagal mengunduh", message: e instanceof Error ? e.message : "Error" });
+      toast({ type: "error", title: "Download failed", message: e instanceof Error ? e.message : "Unexpected error" });
     }
   }
 
   const handleSent = useCallback(() => setReloadTrigger((value) => value + 1), []);
 
+  function toggleReply(mode: ReplyMode) {
+    setReplyMode((current) => (current === mode ? null : mode));
+    requestAnimationFrame(() => replyRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+  }
+
   if (loading) {
     return (
-      <section className="reader-pane" aria-label="Memuat pesan" aria-busy="true">
+      <section className="reader-pane" aria-label="Loading message" aria-busy="true">
         <div className="detail-skeleton">
           <span className="skeleton skeleton-line short" />
           <span className="skeleton skeleton-line" />
@@ -159,12 +165,12 @@ export function Read({ messageId }: { messageId: string }) {
 
   if (error) {
     return (
-      <section className="reader-pane" aria-label="Gagal memuat pesan">
+      <section className="reader-pane" aria-label="Could not load message">
         <div className="empty-state">
-          <h3>Gagal memuat</h3>
+          <h3>Could not load this message</h3>
           <p>{error}</p>
           <button className="button button-primary" type="button" onClick={() => setReloadTrigger((n) => n + 1)}>
-            Coba lagi
+            Try again
           </button>
         </div>
       </section>
@@ -173,22 +179,24 @@ export function Read({ messageId }: { messageId: string }) {
 
   if (!detail) {
     return (
-      <section className="reader-pane" aria-label="Pesan tidak ditemukan">
+      <section className="reader-pane" aria-label="Message not found">
         <div className="empty-state">
-          <h3>Pesan tidak ditemukan</h3>
+          <h3>Message not found</h3>
+          <p>It may have been deleted or moved.</p>
         </div>
       </section>
     );
   }
 
-  const senderLine = detail.fromName || detail.fromAddr || detail.envelopeFrom || "Pengirim tidak dikenal";
+  const senderLine = detail.fromName || detail.fromAddr || detail.envelopeFrom || "Unknown sender";
 
   return (
     <section className="reader-pane" aria-labelledby="detail-subject">
       <ConfirmDialog
         open={deleteOpen}
-        title="Hapus pesan ini?"
-        message="Tindakan ini permanen dan membutuhkan API key dengan scope admin."
+        title="Delete this message?"
+        message="This is permanent and requires an admin-scoped API key."
+        confirmLabel="Delete"
         danger
         onConfirm={handleDelete}
         onCancel={() => setDeleteOpen(false)}
@@ -197,7 +205,7 @@ export function Read({ messageId }: { messageId: string }) {
 
       <header className="detail-header">
         <div className="detail-header-bar">
-          <button className="back-button" type="button" onClick={closeReader} aria-label="Kembali ke inbox">
+          <button className="back-button" type="button" onClick={closeReader} aria-label="Back to inbox">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M19 12H5M5 12l6-6M5 12l6 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
@@ -208,37 +216,38 @@ export function Read({ messageId }: { messageId: string }) {
             <button
               className={`button button-small ${replyMode === "reply" ? "button-primary" : "button-secondary"}`}
               type="button"
-              onClick={() => setReplyMode((mode) => (mode === "reply" ? null : "reply"))}
+              onClick={() => toggleReply("reply")}
               aria-expanded={replyMode === "reply"}
+              title="Reply"
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M9 17H7a4 4 0 0 1 0-8h10a4 4 0 0 1 0 8h-2M9 17l3-3M9 17l3 3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
-              <span>Balas</span>
+              <span>Reply</span>
             </button>
             <button
               className={`button button-small ${replyMode === "replyAll" ? "button-primary" : "button-secondary"}`}
               type="button"
-              onClick={() => setReplyMode((mode) => (mode === "replyAll" ? null : "replyAll"))}
+              onClick={() => toggleReply("replyAll")}
               aria-expanded={replyMode === "replyAll"}
-              title="Balas ke semua penerima asli"
+              title="Reply to all recipients"
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M7 17H5a4 4 0 0 1 0-8h8M7 17l3-3M7 17l3 3M17 7h2a4 4 0 0 1 0 8h-3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
-              <span>Balas semua</span>
+              <span>Reply all</span>
             </button>
-            <button className="button button-secondary button-small" type="button" onClick={handleDownloadRaw} title="Unduh file .eml asli">
+            <button className="button button-secondary button-small" type="button" onClick={handleDownloadRaw} title="Download the original .eml file">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
               <span>.eml</span>
             </button>
-            <button className="button button-small button-ghost-danger" type="button" onClick={() => setDeleteOpen(true)}>
+            <button className="button button-small button-ghost-danger" type="button" onClick={() => setDeleteOpen(true)} title="Delete message">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
-              <span>Hapus</span>
+              <span>Delete</span>
             </button>
           </div>
         </div>
@@ -250,7 +259,7 @@ export function Read({ messageId }: { messageId: string }) {
 
           <div className="detail-identity">
             <h1 id="detail-subject" className="detail-subject">
-              {detail.subject || "(tanpa subjek)"}
+              {detail.subject || "(no subject)"}
             </h1>
             <div className="detail-from">
               <span className="sender-name">{senderLine}</span>
@@ -260,15 +269,13 @@ export function Read({ messageId }: { messageId: string }) {
                 {formatFullDate(detail.receivedAt)}
               </time>
             </div>
-            {detail.to.length > 0 && (
-              <div className="detail-to">ke {formatAddressList(detail.to)}</div>
-            )}
+            {detail.to.length > 0 && <div className="detail-to">to {formatAddressList(detail.to)}</div>}
           </div>
 
           <div className="detail-chips">
-            <span className={`status-pill status-${detail.status}`}>{detail.status}</span>
+            <span className={`status-pill status-pill--${detail.status}`}>{detail.status}</span>
             {detail.messageIdHeader && (
-              <button className="copy-button" type="button" onClick={copyMessageId} aria-label="Salin Message-ID" title="Salin Message-ID">
+              <button className="copy-button" type="button" onClick={copyMessageId} aria-label="Copy Message-ID" title="Copy Message-ID">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <rect x="9" y="9" width="13" height="13" rx="2" stroke="currentColor" strokeWidth="1.6" />
                   <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -281,22 +288,17 @@ export function Read({ messageId }: { messageId: string }) {
       </header>
 
       {replyMode && (
-        <div className="detail-reply-section">
-          <ReplyForm
-            message={detail}
-            mode={replyMode}
-            onClose={() => setReplyMode(null)}
-            onSent={handleSent}
-          />
+        <div className="detail-reply-section" ref={replyRef}>
+          <ReplyForm message={detail} mode={replyMode} onClose={() => setReplyMode(null)} onSent={handleSent} />
         </div>
       )}
 
       <div className="detail-section">
         <div className="body-toolbar">
-          <h2 className="section-title">Isi pesan</h2>
+          <h2 className="section-title">Message</h2>
           <div className="body-toolbar-actions">
             {detail.hasHtml && (
-              <div className="segmented-control" role="group" aria-label="Tampilan isi">
+              <div className="segmented-control" role="group" aria-label="Body format">
                 <button
                   type="button"
                   className={`segment-btn${bodyView === "html" ? " active" : ""}`}
@@ -311,7 +313,7 @@ export function Read({ messageId }: { messageId: string }) {
                   aria-pressed={bodyView === "text"}
                   onClick={() => setBodyView("text")}
                 >
-                  Teks
+                  Plain text
                 </button>
               </div>
             )}
@@ -322,35 +324,35 @@ export function Read({ messageId }: { messageId: string }) {
                 onClick={() => setShowRemoteImages((value) => !value)}
                 aria-pressed={showRemoteImages}
               >
-                {showRemoteImages ? "Blokir gambar remote" : "Tampilkan gambar remote"}
+                {showRemoteImages ? "Block remote images" : "Show remote images"}
               </button>
             )}
           </div>
         </div>
 
         {bodyView === "text" || !detail.hasHtml ? (
-          <pre className="detail-body">{detail.bodyText ?? "(tidak ada isi teks)"}</pre>
+          <pre className="detail-body">{detail.bodyText ?? "(no text body)"}</pre>
         ) : htmlError ? (
           <div className="alert alert-warning" role="alert">
             <span>{htmlError}</span>
           </div>
         ) : htmlLoading || !htmlUrl ? (
           <div className="html-frame-placeholder">
-            <span className="spinner" aria-hidden="true" /> Memuat isi HTML…
+            <span className="spinner" aria-hidden="true" /> Loading HTML body…
           </div>
         ) : (
           <>
             <iframe
               className="html-frame"
-              title="Isi pesan HTML"
+              title="HTML message body"
               sandbox="allow-same-origin allow-popups"
               referrerPolicy="no-referrer"
               src={htmlUrl}
             />
             {!showRemoteImages && (
               <p className="detail-note">
-                Script diblokir. Gambar dari server luar disembunyikan agar pelacak tidak aktif —
-                klik “Tampilkan gambar remote” bila kamu percaya pengirimnya.
+                Scripts are blocked and remote images are hidden so tracking pixels stay inactive — choose “Show remote
+                images” when you trust the sender.
               </p>
             )}
           </>
@@ -359,7 +361,7 @@ export function Read({ messageId }: { messageId: string }) {
 
       {thread.length > 1 && (
         <div className="detail-section">
-          <h2 className="section-title">Percakapan ({thread.length})</h2>
+          <h2 className="section-title">Conversation ({thread.length})</h2>
           <ol className="thread-list" role="list">
             {thread.map((item) => {
               const current = item.direction === "in" && item.id === detail.id;
@@ -379,13 +381,13 @@ export function Read({ messageId }: { messageId: string }) {
                     <span className="thread-copy">
                       <span className="thread-topline">
                         <span className="thread-who">
-                          {item.direction === "in" ? item.from : `Anda → ${item.to.join(", ")}`}
+                          {item.direction === "in" ? item.from : `You → ${item.to.join(", ")}`}
                         </span>
                         <time className="thread-time" dateTime={item.at}>
                           {formatRelative(item.at)}
                         </time>
                       </span>
-                      <span className="thread-snippet">{item.snippet || item.subject || "(tanpa isi)"}</span>
+                      <span className="thread-snippet">{item.snippet || item.subject || "(no content)"}</span>
                     </span>
                   </button>
                 </li>
@@ -397,10 +399,10 @@ export function Read({ messageId }: { messageId: string }) {
 
       {detail.attachments.length > 0 && (
         <div className="detail-section">
-          <h2 className="section-title">Lampiran ({detail.attachments.length})</h2>
+          <h2 className="section-title">Attachments ({detail.attachments.length})</h2>
           <ul className="attachment-list" role="list">
             {detail.attachments.map((att) => (
-              <li key={att.id} className="attachment-item" role="listitem">
+              <li key={att.id} className="attachment-item">
                 <span className="attachment-icon" aria-hidden="true">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
                     <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2Z" stroke="currentColor" strokeWidth="1.5" />
@@ -408,13 +410,13 @@ export function Read({ messageId }: { messageId: string }) {
                   </svg>
                 </span>
                 <span className="attachment-info">
-                  <span className="attachment-name">{att.filename || "(tanpa nama)"}</span>
+                  <span className="attachment-name">{att.filename || "(unnamed)"}</span>
                   <span className="attachment-meta mono">
                     {att.contentType} · {formatBytes(att.sizeBytes)}
                   </span>
                 </span>
                 <button className="button button-secondary button-small" type="button" onClick={() => handleDownloadAttachment(att)}>
-                  Unduh
+                  Download
                 </button>
               </li>
             ))}
@@ -423,17 +425,17 @@ export function Read({ messageId }: { messageId: string }) {
       )}
 
       <details className="detail-section header-details">
-        <summary className="section-title">Header lengkap</summary>
+        <summary className="section-title">Full headers</summary>
         <dl className="header-grid">
           {detail.envelopeFrom && detail.envelopeFrom !== detail.fromAddr && (
             <>
-              <dt>Envelope From</dt>
+              <dt>Envelope from</dt>
               <dd className="mono">{detail.envelopeFrom}</dd>
             </>
           )}
           {detail.envelopeTo && detail.to.length > 0 && detail.envelopeTo !== detail.to[0]?.address && (
             <>
-              <dt>Envelope To</dt>
+              <dt>Envelope to</dt>
               <dd className="mono">{detail.envelopeTo}</dd>
             </>
           )}
@@ -457,14 +459,14 @@ export function Read({ messageId }: { messageId: string }) {
               <dd className="mono header-message-id">{detail.inReplyTo}</dd>
             </>
           )}
-          <dt>Ukuran</dt>
+          <dt>Size</dt>
           <dd>{formatBytes(detail.sizeBytes)}</dd>
         </dl>
       </details>
 
       {detail.error && (
         <div className="detail-section alert alert-warning">
-          <h2 className="section-title">Catatan proses</h2>
+          <h2 className="section-title">Processing notes</h2>
           <pre className="detail-body">{detail.error}</pre>
         </div>
       )}

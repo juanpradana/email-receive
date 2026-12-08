@@ -24,20 +24,20 @@ export class ApiError extends Error {
 export function describeSendError(code: string | undefined, fallback?: string): string {
   switch (code) {
     case "mail_provider_not_configured":
-      return "Server belum punya kunci Resend. Isi RESEND_API_KEY di .env server lalu restart container.";
+      return "This server has no mail provider key. Set RESEND_API_KEY in the server .env and restart the container.";
     case "from_addr_not_allowed":
-      return "Alamat pengirim tidak terdaftar untuk domain tenant ini. Cek “Default Sender Address” di Settings.";
+      return "That sender domain is not registered for this account. Pick a domain listed in Settings.";
     case "outbound_rate_limited":
-      return "Kuota pengiriman per jam sudah habis. Coba lagi nanti.";
+      return "Send quota for this hour is used up. Try again later.";
     case "admin_required":
     case "forbidden":
-      return "API key ini hanya punya scope read. Buat key dengan scope admin untuk mengirim.";
+      return "This API key only has read scope. Create a key with admin scope to send mail.";
     case "validation_error":
-      return "Data pesan tidak valid — periksa alamat tujuan dan isi pesan.";
+      return "The message payload is invalid — check the recipients and the body.";
     case "network_error":
-      return "Tidak bisa menghubungi server. Cek Base URL dan koneksi.";
+      return "Could not reach the server. Check the base URL and your connection.";
     default:
-      return fallback || code || "Pengiriman gagal.";
+      return fallback || code || "Sending failed.";
   }
 }
 
@@ -133,7 +133,7 @@ export async function fetchRawMessage(mailbox: Mailbox, id: string): Promise<str
   }
   const res = await fetch(url, { headers });
   if (!res.ok) {
-    throw new ApiError(res.status, "raw_fetch_failed", "Gagal memuat format RFC 822 mentah");
+    throw new ApiError(res.status, "raw_fetch_failed", "Could not load the raw RFC 822 message");
   }
   return res.text();
 }
@@ -149,7 +149,7 @@ export async function fetchMessageHtml(mailbox: Mailbox, id: string, allowRemote
   if (mailbox.apiKey) headers.set("authorization", `Bearer ${mailbox.apiKey}`);
   const res = await fetch(buildUrl(mailbox.baseUrl, url), { headers });
   if (!res.ok) {
-    throw new ApiError(res.status, "html_fetch_failed", "Gagal memuat badan HTML pesan");
+    throw new ApiError(res.status, "html_fetch_failed", "Could not load the HTML body");
   }
   return res.text();
 }
@@ -278,7 +278,7 @@ async function adminRequest<T>(baseUrl: string, adminToken: string, method: "GET
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch (err) {
-    throw new ApiError(0, "network_error", err instanceof Error ? err.message : "Gagal menghubungi server");
+    throw new ApiError(0, "network_error", err instanceof Error ? err.message : "Could not reach the server");
   }
 
   if (!res.ok) {
