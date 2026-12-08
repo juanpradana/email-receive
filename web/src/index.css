@@ -1614,6 +1614,11 @@ hr { margin: var(--space-4) 0; border: 0; border-top: 1px solid var(--color-bord
   }
   .main-content--reader { height: 100%; overflow: hidden; }
   .main-content--full { overflow-y: auto; }
+  /* Page shells must keep their natural height inside the new scroller: as flex
+     items they were shrunk to the viewport, so their children overflowed without
+     ever making the container scrollable (the composer textarea ended up behind
+     the bottom bar with maxScroll = 0). The reader is exempt: its pane fills. */
+  .main-content:not(.main-content--reader) > * { flex: 0 0 auto; }
 
   .sidebar { width: min(300px, 86vw); transform: translateX(-100%); box-shadow: var(--shadow-xl); }
   .sidebar.open { transform: translateX(0); }
