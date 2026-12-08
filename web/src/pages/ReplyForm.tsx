@@ -269,6 +269,16 @@ export function ReplyForm({ message, mode, onClose, onSent }: ReplyFormProps) {
           disabled={sending}
           autoFocus
         />
+
+        {includeQuote && (
+          <details className="quote-block">
+            <summary>
+              <span>Quoted message</span>
+              <span className="quote-block-hint">Attached below your reply</span>
+            </summary>
+            <pre>{quoteOf(message)}</pre>
+          </details>
+        )}
       </div>
 
       {error && (
