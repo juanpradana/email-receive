@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import type Database from "better-sqlite3";
 import type { FastifyInstance } from "fastify";
 import Fastify from "fastify";
@@ -38,6 +38,18 @@ async function serveStaticFiles(app: FastifyInstance, root: string, webDist?: st
   await app.register(fastifyStatic, {
     root: webDist,
     index: "index.html",
+    // Hashed assets are immutable; the shell must never be, otherwise a phone
+    // that keeps the tab open after a deploy keeps running the old JS and CSS
+    // and the fix never shows up for the person testing it.
+    setHeaders(reply, filePath) {
+      const name = basename(filePath);
+      const cacheControl = name === "index.html"
+        ? "no-store"
+        : /[.-][A-Za-z0-9_-]{8,}\.(?:js|css|woff2?|ttf|png|jpe?g|svg|webp|ico)$/i.test(name)
+          ? "public, max-age=31536000, immutable"
+          : null;
+      if (cacheControl) reply.header("Cache-Control", cacheControl);
+    },
   });
   // Any GET that is not an API route or a real static asset falls through to
   // index.html so the SPA router can take over.

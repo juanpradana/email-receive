@@ -82,4 +82,21 @@ describe("webmail static serving", () => {
 
     expect(res.statusCode).toBe(404);
   });
+
+  it("never lets a phone cache the shell, but does cache hashed assets forever", async () => {
+    const dist = path.join(root, "dist");
+    mkdirSync(path.join(dist, "assets"), { recursive: true });
+    writeFileSync(path.join(dist, "index.html"), "<!doctype html><title>webmail</title>");
+    writeFileSync(path.join(dist, "assets", "index-BGB3w6Ku.js"), "console.log(1)");
+
+    app = makeApp(dist);
+    const shell = await app.inject({ method: "GET", url: "/" });
+    const asset = await app.inject({ method: "GET", url: "/assets/index-BGB3w6Ku.js" });
+
+    // A cached shell keeps an open tab on the JavaScript (and CSS) that a deploy
+    // already replaced, so a fixed bug still looks broken to the person testing.
+    expect(shell.headers["cache-control"]).toBe("no-store");
+    expect(asset.statusCode).toBe(200);
+    expect(asset.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+  });
 });
