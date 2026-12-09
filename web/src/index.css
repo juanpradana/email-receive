@@ -209,8 +209,13 @@
 *::before,
 *::after { box-sizing: border-box; }
 
+/* Contain sideways overflow on the viewport, never on <body>: `overflow-x:
+   hidden` on body turns it into a scroll container of its own (overflow-y then
+   computes to auto), which swallows wheel and touch gestures meant for the page
+   and for .main-content. `clip` truncates without creating a scroller. */
 html {
   height: 100%;
+  overflow-x: hidden;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
@@ -225,7 +230,7 @@ body {
   background: var(--color-bg);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 #root { height: 100%; }
@@ -1053,13 +1058,15 @@ hr { margin: var(--space-4) 0; border: 0; border-top: 1px solid var(--color-bord
 .filter-tab.active .filter-count { color: var(--color-accent); }
 
 /* ───────────────────────────── Message list ───────────────────────────── */
+/* The list is NOT a scroll container. Giving it overflow-y/overscroll-behavior
+   made every wheel or touch that started on a row die here: the element never
+   overflows, and `overscroll-behavior: contain` forbids handing the gesture up
+   to the real scroller, so Inbox and Sent felt frozen while the reader (a real
+   inner scroller) still worked. The page owns scrolling instead. */
 .message-list {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   padding-bottom: 2px;
 }
 .message-row {
